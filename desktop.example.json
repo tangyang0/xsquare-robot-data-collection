@@ -1,0 +1,8 @@
+{
+  "profile": "desktop",
+  "hostname": "",
+  "containers": {"tools": ""},
+  "camera_topics": {"front": "/replace/front/compressed", "left": "/replace/left/compressed", "right": "/replace/right/compressed"},
+  "joint_topic": "/joint_states",
+  "min_camera_hz": 27
+}

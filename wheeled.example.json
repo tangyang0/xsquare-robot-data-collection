@@ -1,0 +1,6 @@
+{
+  "profile": "wheeled",
+  "robot_ip": "REPLACE_WITH_ROBOT_IPV4",
+  "leader_ip": "REPLACE_WITH_LEADER_IPV4",
+  "target": "REPLACE_WITH_FULL_FACTORY_BINDING_ID"
+}

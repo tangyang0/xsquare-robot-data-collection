@@ -1,0 +1,181 @@
+"""Recorder-side exclusive, short-lived motion session. No hardware imports."""
+
+import json, math, secrets, subprocess, time, threading
+from pathlib import Path
+from site_config import console_path
+from replay import ID, metadata
+import re
+from motion_replay import plan_episode, require
+
+
+class Session:
+    def __init__(self, base=None):
+        self.base = base or console_path()
+        self.ticket = ""
+        self.active = False
+        self.deadline = 0
+        self.note = ""
+        self.thread = None
+
+    def check(self, root, ident, ready):
+        require(not self.active, "已有复现任务")
+        self.ticket = ""
+        require(re.fullmatch(ID, ident), "记录编号无效")
+        folder = root / ident
+        require(folder == folder.resolve(), "无效路径")
+        m = metadata(folder)
+        hw = json.loads((self.base / "hardware.json").read_text())
+        plan = plan_episode(folder, hw)
+        reasons = list(plan.blocked)
+        if not hw.get("motion_enabled") or not hw.get("physical_setup_confirmed"):
+            reasons.append("控制台尚未确认运动配置")
+        if not (self.base / "env/bin/python").is_file():
+            reasons.append("未找到控制台运行环境")
+        if m.get("recovered") or len(m.get("files", {})) != 22:
+            reasons.append("记录不完整或经过恢复")
+        self.ref = {int(k): v for k, v in m["reference"].items()}
+        self.first = plan.points[0]
+        try:
+            ready(self.ref, self.first)
+        except ValueError as e:
+            reasons.append(str(e))
+        if not reasons:
+            self.ticket = secrets.token_urlsafe(24)
+            self.expiry = time.monotonic() + 45
+            self.folder = folder
+            self.plan = plan
+        self.note = ""
+        return dict(
+            ticket=self.ticket,
+            reasons=reasons,
+            seconds=plan.report["duration_s"],
+            notes=plan.report["notes"],
+            advisories=plan.report["advisories"],
+        )
+
+    def command(self, cmd, body, root, ready, mutex):
+        if cmd == "check":
+            return self.check(root, body["id"], ready)
+        require(
+            self.ticket and secrets.compare_digest(body.get("ticket", ""), self.ticket),
+            "预检已失效，请重新检查",
+        )
+        now = time.monotonic()
+        if cmd == "stop":
+            self.deadline = 0
+            if not self.active:
+                self.ticket = ""
+            return dict(active=self.active, note=self.note)
+        if cmd == "hold":
+            if self.active:
+                require(now < self.deadline, "保持信号超时，已请求停止")
+                self.deadline = now + 0.45
+            return dict(active=self.active, note=self.note)
+        require(cmd == "start" and body.get("confirmed") is True, "未确认工作区安全")
+        require(
+            not self.active
+            and now < self.expiry
+            and body["id"] == self.folder.relative_to(root).as_posix(),
+            "记录已变化或预检过期",
+        )
+        ready(self.ref, self.first)
+        self.expiry = 0
+        self.active = True
+        self.deadline = now + 0.45
+        self.note = "等待连续按住确认"
+        self.thread = threading.Thread(
+            target=self.worker, args=(ready, mutex), daemon=False
+        )
+        self.thread.start()
+        return dict(active=True, note=self.note)
+
+    def worker(self, ready, mutex):
+        child = None
+        note = "未执行"
+
+        def live():
+            with mutex:
+                require(time.monotonic() < self.deadline, "已松开或通信中断")
+                ready(self.ref, None)
+
+        try:
+            start = time.monotonic()
+            while time.monotonic() - start < 1.5:
+                live()
+                time.sleep(0.05)
+            live()
+            with mutex:
+                ready(self.ref, self.first)
+            self.note = "正在核实控制权和实机反馈"
+            child = subprocess.Popen(
+                [
+                    str(self.base / "env/bin/python"),
+                    str(Path(__file__).resolve().with_name("replay_worker.py")),
+                    str(self.folder),
+                ],
+                cwd=self.base,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+            child.stdin.write(json.dumps(self.plan.points) + "\n")
+            child.stdin.flush()
+            while child.poll() is None:
+                live()
+                child.stdin.write(".\n")
+                child.stdin.flush()
+                time.sleep(0.06)
+            note = (
+                "复现已结束，已释放控制"
+                if child.returncode == 0
+                else ("复现未完成，请检查设备。" + child.stdout.read()[-320:])
+            )
+        except Exception as e:
+            note = "已中断，请检查实机状态。" + str(e)
+        finally:
+            if child:
+                try:
+                    child.stdin.close()
+                except OSError:
+                    pass
+                child.wait()
+            with mutex:
+                self.note = note
+                self.active = False
+                self.deadline = 0
+
+
+def fixed(ref, posture, joints, recent, first, now):
+    require(
+        all(recent[i] and now - recent[i][-1] < 0.18 for i in (3, 4, 5, 6, 7, 14, 15)),
+        "等待实机状态稳定，再点重新预检",
+    )
+    require(len(posture) == 3 and set(ref) == {3, 4, 5}, "固定姿态信息缺失")
+    require(
+        math.dist(posture[5][:2], ref[5][:2]) <= 0.01
+        and abs(math.remainder(posture[5][2] - ref[5][2], 2 * math.pi))
+        <= math.radians(1),
+        "底盘与示教位置不符",
+    )
+    require(
+        abs(posture[4][0] - ref[4][0]) <= 0.005
+        and max(abs(x - y) for x, y in zip(posture[3], ref[3])) <= math.radians(1),
+        "升降或头部与示教位置不符",
+    )
+    if first is not None:
+        issues = []
+        for i, j, label in ((6, 0, "左臂"), (14, 7, "右臂")):
+            q = joints[i]
+            if not q or q[-1][0] - q[0][0] <= 0.22:
+                issues.append(label + "反馈不足，请保持静止后重新预检")
+                continue
+            for k, goal in enumerate(first[j : j + 6]):
+                require(
+                    all(len(v) == 6 and math.isfinite(v[k]) for _, v in q),
+                    label + "反馈无效",
+                )
+                if max(abs(v[k] - goal) for _, v in q) >= 0.02:
+                    issues.append(
+                        f"{label} J{k + 1} 未稳定在起点（当前 {math.degrees(q[-1][1][k]):.2f}°，目标 {math.degrees(goal):.2f}°）"
+                    )
+        require(not issues, "；".join(issues) + "。请先核对起点，不会自动移动。")
