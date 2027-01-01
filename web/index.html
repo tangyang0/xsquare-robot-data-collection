@@ -1,0 +1,203 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Quanta · 示教采集</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eff3f6;color:#172c3b;font:15px/1.55 system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1100px;margin:auto;padding:26px 32px}header,.row,.actions,section,.flex{display:flex;align-items:center;gap:15px}header,.row{justify-content:space-between}header{margin-bottom:22px}h1{font-size:22px;margin:0;font-weight:650}b{font-weight:650}.brand{display:inline-grid;place-items:center;background:#113844;color:#7cf6cf;border-radius:11px;width:39px;height:39px;font:bold 25px system-ui}
+small,label{color:#52697a;font-size:14px}button,input{font:inherit;border-radius:10px;border:1px solid #ccd8de;padding:11px 17px;color:inherit;background:white}button{cursor:pointer;font-weight:600}button:disabled{opacity:.47;cursor:default}button:hover:enabled{filter:brightness(.94)}button:focus-visible,input:focus{outline:3px solid #2da396}
+section,article{background:white;border:1px solid #dfe7ea;padding:20px 25px;border-radius:16px;margin-bottom:16px}section{justify-content:space-between;flex-wrap:wrap} .pill{background:#e2f5ef;color:#006952;border-radius:20px;padding:6px 13px;font-size:14px}.warn{background:#fff0db;color:#95420c}
+.grid{display:grid;grid-template-columns:1.55fr 1fr;gap:16px} .dark{background:#102f3d;color:white;border:none;padding:25px 29px}.dark small,.dark label{color:#b1cbd4}input{width:100%;margin:7px 0 21px;background:#204553;border-color:#466471;color:white;font-size:19px}#clock{font:550 clamp(42px,5vw,70px)/1.2 ui-monospace,monospace;letter-spacing:-3px;margin:8px 0 21px}.actions button{flex:1;padding:17px 5px;font-size:18px;background:#6fe6c3;color:#0b3936;border:0}.actions button+button{background:#fff}.recording #save{background:#ffc8b8}.recording #phase{color:#ffb59f}.caption{margin-top:14px;font-size:13px;color:#b1cbd4}.meter{height:5px;border-radius:5px;background:#e6edef;margin:7px 0 16px;overflow:hidden}.meter i{display:block;height:100%;background:#149b84}h2{font-size:17px;margin:0 0 16px}.status{border-top:1px solid #e5ebef;margin-top:13px;padding-top:13px}#note{color:#a44312;font-weight:600;overflow-wrap:anywhere}#note:not(:empty){padding:12px 15px;background:#fff1e2;margin-bottom:14px;border-radius:10px}#last{overflow-wrap:anywhere}#tele{margin-right:auto}#tele small{display:block}.muted{color:#617888}.good{color:#028065}.bad{color:#aa481c}
+#task{margin-bottom:12px}#task:disabled{opacity:1;-webkit-text-fill-color:currentColor}
+.taskActions button{padding:12px 5px;font-size:16px}#toggle{background:transparent;color:white;border:1px solid #72919d}
+.taskHint{margin:10px 0 16px;padding-bottom:16px;border-bottom:1px solid #395763;color:#b1cbd4;font-size:14px}
+#discard{background:#422f37;color:#ffd8d0;border:1px solid #ab7376;font-weight:550}
+@media(max-width:780px){main{padding:15px}.grid{grid-template-columns:1fr;gap:0}.flex{flex-wrap:wrap}.dark,article,section{padding:17px}.actions{gap:8px}.actions button{font-size:16px}h1{font-size:18px}}
+@media(max-width:420px){.actions button{font-size:14px;padding:12px 2px}#toggle{flex:1.45}}
+#exclude{padding:6px 12px;margin-top:12px;color:#9f421a}#gravity{margin-top:6px}
+#cancel{margin-top:10px;background:#fff5d9;width:100%}#note{white-space:pre-line}#exportState,#last{overflow-wrap:anywhere}#retry{margin:6px 0}#note:empty{display:none}
+#replay{display:inline-block;color:#006952;text-decoration:none;font-weight:650;padding:8px 14px;border:1px solid #b7d8ce;border-radius:10px;background:white}#replay[hidden]{display:none}
+
+.actionWarning{font-size:14px;color:#85450d;margin:0 0 14px}button{touch-action:manipulation}
+#takeTime{display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin:8px 0 20px}
+#takeTime #clock{margin:0}
+#takeNo{font-size:24px;font-weight:700;color:#6fe6c3;white-space:nowrap}
+#count{color:#dcf6f0}.dark .row{flex-wrap:wrap;row-gap:3px}
+</style>
+<main>
+<header><div class="flex"><span class="brand">Q</span><h1>Quanta X1 Pro · 示教采集</h1></div><a href="/replay" id="replay" hidden>▶　数据回放</a><span id="link" class="pill warn">连接中</span></header>
+<section><div id="tele"><b id="mode">读取主从状态</b><small>Quanta X1 Pro　·　末端位姿模式</small><small id="gravity"></small></div><button id="bind" disabled>绑定机器人</button></section>
+<div class="actionWarning">回零并录制会让主从臂和夹爪运动，重新开启遥操作和双侧重力补偿。请清空工作区并准备急停。</div>
+<div id="note" role="alert"></div>
+<div class="grid">
+<article class="dark" id="panel"><label for="task">采集任务名称</label><input id="task" maxlength="160" autocomplete="off" placeholder="输入采集任务名称">
+<div class="actions taskActions"><button id="startTask" disabled>开始采集任务</button><button id="toggle" disabled>结束任务 · 退出遥操作</button></div>
+<div class="taskHint">开始任务不会让机器人运动。每条录制前都会回零，保存或放弃后，点击「回零并录制」开始下一条。</div>
+<div class="row"><small id="phase">等待设备</small><small id="count">当天本任务已保存 0 条</small></div><div id="takeTime"><div id="clock">00:00.0</div><span id="takeNo" aria-live="polite"></span></div>
+<div id="recordHint" role="status" style="margin:0 0 12px;color:#ffdfae"></div>
+<div class="actions"><button id="record" disabled>回零并录制</button><button id="save" disabled>停止并保存</button><button id="discard" disabled aria-describedby="discardHint">放弃本条</button></div>
+<button hidden id="cancel">取消录制准备</button><div class="caption">R 回零并录制　·　S 保存　·　看到「正在录制」后再动主臂<br><span id="discardHint">放弃将永久删除本条录制。</span></div></article>
+<article><div class="row"><h2>实时采集频率</h2><small>Hz</small></div><div id="cams"></div><div class="status" id="arms"></div><div class="status"><small id="posture">姿态待检查</small></div></article></div>
+<article><div class="row"><h2>最近保存</h2><small id="disk">机载存储</small></div><div id="exportState" role="status" style="margin-bottom:8px"></div><button hidden id="retry">重试未完成的转换</button><div id="last" class="muted">本批还没有录制</div><button id="exclude" hidden>移出最近保存的一条</button></article>
+<small>MP4 和 CSV 在机器人本地生成。转码完成后再关闭服务。录制中请保持页面打开，失联超过 30 秒或主臂断流超过 1 秒将自动保存。</small>
+</main>
+<script>
+const $=id=>document.getElementById(id), names=['头部','左腕','右腕']
+const keys=['head_camera','left_wrist_camera','right_wrist_camera']
+const page=crypto.randomUUID()
+let starting=false
+let busy=false, state=null, seq=0,notice='',expires=0
+$('task').value=localStorage.getItem('task')||'sample switch'
+$('cams').innerHTML=names.map((n,i)=>'<div class="row"><span>'+n+'相机</span><b id="hz'+i+'">—</b></div><div class="meter"><i id="bar'+i+'"></i></div>').join('')
+const offsets=new Set(['头部偏移','底盘偏移','升降偏移'])
+function canRecord(d){
+ const t=d?.tele||{},issues=d?.issues||[]
+ const drift=issues.filter(x=>offsets.has(x))
+ const blocked=issues.filter(x=>!x.startsWith('master_')&&!offsets.has(x))
+ let why=''
+ if(!d?.hz)why='等待机载连接'
+ else if(d.active)why='正在录制'
+ else if(d.physical)why='请先结束真机复现'
+ else if(d.stage)why=d.stage
+ else if(!d.capture_task)why=$('task').value.trim()?'请先开始采集任务':'请先填写采集任务名称'
+ else if(d.capture_task!==$('task').value.trim())why='任务名称已变化，请核对当前任务'
+ else if(!t.bound)why='请先绑定目标机器人'
+ else if(!t.powerOK)why='请检查主臂供电、硬件与急停'
+ else if(t.code?.[2])why='机器人任务报错'
+ else if(!t.active&&!t.idle)why='请先在原控制端结束占用任务'
+ else if(!t.available)why='等待主臂控制器就绪'
+ else if(d.exporting>=4||drift.length&&d.exporting)why='等待后台转换完成'
+ else if(blocked.length)why=blocked.length>4?'等待传感器就绪':blocked.join('、')
+ else if(drift.length&&!d.ref)why='等待姿态状态更新'
+ else if(drift.length&&!d.stationary)why='等待双臂、夹爪与机身静止'
+ return {why,drift}
+}
+// A second tap must not hit another control that just moved into place.
+document.addEventListener('click',e=>{
+ if(e.detail>1&&e.target.closest('button')&&!['save','cancel'].includes(e.target.closest('button').id)){
+    e.stopImmediatePropagation();e.preventDefault()
+ }
+},true)
+function render(){
+ const d=state||{},t=d.tele||{},ok=!!d.hz,a=!!d.active,issues=d.issues||[]
+ const inTask=!!d.capture_task,locked=busy||starting||!ok||a||!!d.stage||!!d.physical
+ if(inTask)$('task').value=d.capture_task
+ else if(a)$('task').value=d.task
+ $('task').disabled=locked||inTask
+ $('startTask').disabled=locked||inTask||!$('task').value.trim()
+ $('toggle').disabled=locked||(!inTask&&!t.active)
+ const {why,drift}=canRecord(d),ready=!why
+ $('recordHint').textContent=a||d.stage?'':why||(drift.length?'姿态已变化。点击将按当前姿态新建批次，再回零并录制，原数据保留。':'')
+ $('record').title=why||(drift.length?'采用新基准并启动示教':'回零并录制')
+ $('replay').hidden=!!d.physical||!ok||a||busy||!!d.stage
+ $('link').textContent=ok?'●  机载服务在线':'连接中断 · 请核实录制状态'
+ $('link').className=ok?'pill':'pill warn'
+ const sdk=t.code?.[0]===5
+ $('cancel').hidden=!d.mine||!d.stage||a
+ $('retry').hidden=!Object.keys(d.exportErrors||{}).length
+ $('retry').disabled=busy||a||!!d.exporting||!!d.stage
+ $('mode').textContent=!t.known?'主臂状态未知':t.other?'主臂已绑定其他设备':!t.bound?'尚未绑定':sdk?'SDK 任务占用中':t.code?.[0]===4?'推理任务占用中':t.active?(t.masterReady?'●  遥操作中':'从臂已连接 · 主臂未释放'):t.idle?'已绑定 · 遥操作未开启':'已绑定 · 等待设备就绪'
+ $('gravity').textContent=t.gravity?'主臂模式 '+t.local+'　左重力补偿 '+(t.gravity[0]?'已启用':'未启用')+'　右重力补偿 '+(t.gravity[1]?'已启用':'未启用'):'正在获取主臂状态'
+ $('gravity').className=t.masterReady?'good':'bad'
+ $('discard').disabled=busy||!a||!d.episode
+ $('exclude').hidden=a||!d.last?.path
+ $('exclude').disabled=busy||!!d.stage||!!d.exporting
+ const fails=Object.keys(d.exportErrors||{})
+ $('exportState').textContent=[d.exporting?'后台正在生成 '+d.exporting+' 条 MP4 和 CSV，可继续录制。':'',fails.length?'有 '+fails.length+' 条未完成，临时数据已保留。请检查 '+fails[0]:''].join(' ')
+ $('exportState').className=fails.length?'bad':'good'
+ $('bind').disabled=busy||!ok||a||d.physical||!!d.stage||!t.known||t.bound||t.other
+ $('record').disabled=busy||starting||!ready
+ $('save').disabled=busy||!a||!ok
+ $('panel').className=a?'dark recording':'dark'
+ $('phase').textContent=d.stage||(!ok?'状态未知':a?'● 正在录制':!inTask?'任务未开始':ready?'等待回零并录制':'任务已开始 · 等待设备就绪')
+ $('takeNo').textContent=a&&d?.current_number?'第 '+d.current_number+' 条':''
+ $('count').textContent=d?.submitted!=null?'当天本任务已提交 '+d.submitted+' 条 · 已保存 '+d.count+' 条 · 转码中 '+d.task_exporting+' 条':'当天本任务已保存 '+(d?.count??'—')+' 条'
+ let s=Math.floor((d.seconds||0)*10)
+ $('clock').textContent=String(Math.floor(s/600)).padStart(2,'0')+':'+String(Math.floor(s/10)%60).padStart(2,'0')+'.'+s%10
+ const h=d.hz||[]
+ names.forEach((n,i)=>{let x=h[i]||0;$('hz'+i).textContent=x?x.toFixed(1):'—';let b=$('bar'+i);b.style.width=Math.min(100,x/30*100)+'%';b.style.background=x>=27?'#149b84':'#db8c36'})
+ $('arms').textContent='主臂 L / R　'+(h[9]||0)+' / '+(h[17]||0)+' Hz　　从臂 L / R　'+(h[6]||0)+' / '+(h[14]||0)+' Hz'
+ $('posture').textContent=d.ref?'本批姿态监测中':'首条录制时记录姿态'
+ $('disk').textContent='机载剩余 '+(d.free??'—')+' GiB'
+ const l=d.last||{}
+ if(!l.path)$('last').textContent='本批暂无保存记录'
+ else $('last').textContent=l.task+'　·　'+l.seconds+' 秒　·　'+keys.map((k,i)=>l.stats?.[k]?.hz??l.stats?.[names[i]]?.hz??'—').join(' / ')+' Hz　'+(l.warnings.join('、')||'✓ 已保存')+'　'+l.path
+ const lines=[]
+ if(Date.now()<expires)lines.push(notice)
+ if(!ok)lines.push('连接不可用，正在重试。请核实实机状态。')
+ else {
+   if(d.physical)lines.push('真机复现任务进行中，禁止录制和切换模式。');if(d.problem)lines.push(d.problem)
+   if(a&&(!t.active||!t.masterReady))lines.push('遥操作或重力补偿异常，停止示教并检查设备。')
+   if(!a&&!d.stage){
+     if(sdk||t.code?.[0]===4)lines.push('请在原控制端结束占用任务并准备遥操作。')
+     else if(t.code?.[2])lines.push('机器人任务错误码 '+t.code[2])
+     else if(t.bound&&!t.active&&!t.idle)lines.push(t.code?.length?'当前任务 '+t.code[0]+' 尚未空闲。':'等待从臂任务反馈。')
+     if(!t.powerOK)lines.push('检查主臂硬件、供电及急停状态。')
+     else if(!t.available)lines.push('主臂控制器未就绪，请检查。')
+     else if(!t.masterReady&&!sdk)lines.push('主臂尚未释放，请勿强掰。回零并录制会请求双侧重力补偿。')
+     if(d.exporting>=4)lines.push('后台已有 4 条待转换，完成一条后可以继续。')
+   }
+   const relevant=issues
+   if(relevant.length>6)lines.push('等待采集数据流就绪（'+relevant.length+' 项）。')
+   else if(relevant.length)lines.push(relevant.join('、'))
+   if(!a&&drift.length)lines.push('如需沿用原批次，请恢复原姿态。')
+   if(a&&d.alerts.length)lines.push('本条告警：'+d.alerts.join('、'))
+ }
+ $('note').textContent=[...new Set(lines)].join('\n')
+}
+async function call(cmd='status'){
+ if(busy&&cmd!='status')return
+ let id=cmd=='status'?seq:++seq
+ if(cmd!='status'){busy=true;render()}
+ try{
+ const res=await fetch('/api',{method:'POST',headers:{'X-Key':'__TOKEN__','Content-Type':'application/json'},body:JSON.stringify({page,cmd,episode:cmd==='exclude'?state?.last?.id:state?.episode,task:$('task').value.trim()}),signal:AbortSignal.timeout(cmd==='cycle'?150000:cmd==='end_task'?45000:14000)})
+ if(id!==seq)return
+ if(res.status===403){if(cmd==='status'&&!busy){location.reload();return}throw Error('服务已重启，请刷新页面')}
+ const data=await res.json();if(id!==seq)return
+ if(data.error)throw Error(data.error)
+ state=data;if(cmd!='status'){expires=0;
+ if(cmd=='discard'||cmd=='exclude'){notice=cmd=='discard'?'本条已放弃，未保留录制文件':'已移出本批，可从机载 .excluded 目录恢复';expires=Date.now()+5000}}
+ return data
+ }catch(e){if(id===seq){notice=e.message;expires=Date.now()+5000;state=null}}
+ finally{if(id===seq){if(cmd!='status'){busy=false;seq++}render()}}
+}
+$('task').oninput=()=>{localStorage.setItem('task',$('task').value);render()}
+$('record').onclick=async()=>{
+ if(busy||starting||!state)return
+ const {why,drift}=canRecord(state)
+ if(why)return
+ const original=state
+ starting=true;render()
+ try{
+ if(drift.length){
+   const fresh=await call('status')
+   if(!fresh||busy)return
+   const check=canRecord(fresh)
+   if(check.why||fresh.capture_task!==original.capture_task||fresh.batch!==original.batch||fresh.count!==original.count||
+      fresh.tele.active!==original.tele.active||
+      check.drift.join('|')!==drift.join('|')){
+      notice='状态有变化，请重新核对后再录制。';expires=Date.now()+5000;render();return
+   }
+   const reset=await call('reset')
+   if(!reset||reset.capture_task!==original.capture_task||reset.ref||reset.batch||canRecord(reset).why||!reset.stationary||reset.tele.active!==original.tele.active){
+      if(reset){notice='未开始录制，请检查姿态和任务状态。';expires=Date.now()+5000;render()}
+      return
+   }
+ }
+ await call('cycle')
+ }finally{starting=false;render()}
+}
+$('retry').onclick=()=>call('retry')
+$('cancel').onclick=async()=>{
+ try{
+ const r=await fetch('/api',{method:'POST',headers:{'X-Key':'__TOKEN__','Content-Type':'application/json'},body:JSON.stringify({page,cmd:'cancel'})})
+ const d=await r.json();notice=d.error||'已请求取消后续步骤。不会撤销已发出的动作。'
+ }catch(e){notice='取消请求未确认，请检查设备。'}
+ expires=Date.now()+5000;render()
+}
+$('save').onclick=()=>call('save')
+$('discard').onclick=()=>call('discard')
+$('exclude').onclick=()=>call('exclude')
+$('bind').onclick=()=>call('bind')
+$('startTask').onclick=()=>call('start_task')
+$('toggle').onclick=()=>call('end_task')
+onkeydown=e=>{if(e.repeat||busy||starting||state?.stage||e.ctrlKey||e.metaKey||e.altKey||e.isComposing||e.target.tagName==='INPUT')return;if(e.code==='KeyR')$('record').click();if(e.code==='KeyS')$('save').click()}
+async function poll(){await call();setTimeout(poll,800)}poll()
+</script></html>

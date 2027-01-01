@@ -1,0 +1,16 @@
+[Unit]
+Description=X Square desktop recording and replay
+
+[Service]
+WorkingDirectory=%h/xsquare-robot-data-collection
+Environment=XSQUARE_DESKTOP_FOUR=1
+Environment=XSQUARE_ROBOT_HOME=%h/.config/xsquare-robot
+ExecStart=%h/xsquare-robot-data-collection/.venv/bin/python -u desktop.py --config desktop.local.json
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=60
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

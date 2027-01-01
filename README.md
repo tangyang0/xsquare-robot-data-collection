@@ -1,15 +1,106 @@
 # X Square Robot Data Collection
 
-Record and review multi-camera demonstrations on Quanta X1 Pro and desktop dual-arm robots.
+桌面双臂和 Quanta X1 Pro 共用一套采集、视频回放和真机复现流程。数据保存在机器人本机。在下表指定的电脑上打开 <http://127.0.0.1:18125/>，从采集页进入回放页。
 
-面向自变量机器人的独立数采工具。图像与关节数据在机器人本地落盘，浏览器负责录制操作、质量检查和回看。工程不包含现场数据、凭据、标定文件或厂商容器。
-
-| 机型 | 启动方式 | 采集与回放 | 控制边界 |
+| 机型与部署说明 | 服务入口 | 浏览器位置 | 真机复现起点与验证范围 |
 |---|---|---|---|
-| [桌面双臂](docs/desktop.md) | `python3 desktop.py --config desktop.local.json` | 三路相机、左右臂、夹爪，支持配置主臂和末端位姿 | 默认只读。使用 `--motion-console` 启用双臂及夹爪轨迹复现 |
-| [Quanta X1 Pro](docs/wheeled.md) | 机载端 `python3 robot.py`，主臂机 `python3 leader.py` | 22 路数据、姿态监测、视频和主从臂曲线 | 包含实机控制，需独立验证硬件及工位 |
+| [桌面双臂](docs/desktop.md) | `.venv/bin/python desktop.py --config desktop.local.json` | 机器人本机 | 自动回到实际记录起点，四路原时钟版仅完成离线验证 |
+| [Quanta X1 Pro](docs/wheeled.md) | 机载端 `.venv/bin/python robot.py`，主臂机 `python3 leader.py` | 主臂机 | 需手动对齐起点，复现仅做过离线验证 |
 
-**验证范围**　桌面适配使用模拟数据、模拟执行器和真实 FFmpeg 完成离线验证，尚未在桌面硬件上验收。轮式版已有真机采集记录。实机轨迹复现仅完成离线模拟，未验证现场安全。不要将软件停止当作实体急停。
+## 仓库开发要求
+
+**除原厂限制和检查外，禁止自行增加任何限制和检查。** 本要求适用于桌面双臂和轮式双臂的采集、回放与真机复现流程。
+
+## 从开始任务到结束遥操作
+
+1. 输入任务名，点击**「开始采集任务」**。系统锁定任务名，同一天同名任务接着编号。启动服务、打开页面和开始任务均不申请控制权，不发送运动指令。
+2. 清空主从臂及夹爪运动范围，确认现场急停可用，再点击**「回零并录制」**或在输入框外按 `R`。此时才为本条申请互斥控制。**每条都回零**，若本任务的上一次示教仍在运行，先结束该次示教，再启动带回零的原厂遥操作。等待页面显示「正在录制」后再示教。
+3. 点**「停止并保存」**或按 `S` 进入后台导出。点**「放弃本条」**会永久删除本条临时数据。两者均释放单条控制锁，任务名仍锁定，**遥操作仍在运行**。继续采集时重复第 2、3 步。
+4. 最后一条保存或放弃后，点击**「结束任务 · 退出遥操作」**，确认遥操作已退出、任务名已解锁。原厂退出流程可能回位，请确认设备已停稳。关闭网页不能代替结束任务。更换任务名时，重新开始采集任务。
+
+## 视频回放与真机复现
+
+「视频回放」和空格键只控制画面与反馈，不申请控制权。回放页按左、右臂分别展示 J1 至 J6 和夹爪共 14 张曲线图，有主臂反馈时可对照主从曲线。点击曲线可同步定位画面。
+
+桌面版请先保存或放弃本条，转码期间可复现已导出的记录。点击真机复现会退出当前任务的遥操作，返回采集时可回零并恢复跟随。轮式版仍需结束采集任务、退出遥操作并等待导出完成。确认其他控制方已释放设备。按机型说明核对起点、工位、负载和整段路径，清空运动范围并安排现场急停看护。
+
+**单击「真机复现」即发起预检和执行，检查通过后会运动，无需长按或再次确认。** 缺少必要配置、反馈或独占控制权时禁止运动。再点「停止复现」或按 `Esc` 可取消准备或请求停止。页面失焦、隐藏、离开或心跳超时也会中止复现。已下发运动指令后中断可能触发原厂急停。请现场确认设备停稳和急停状态，网页停止不能替代实体急停。
+
+## 真机复现参数
+
+桌面版和轮式版共用 [config/replay_limits.json](config/replay_limits.json)。各进程启动时读取一次，运行期间不会按帧读取文件。停止服务后再编辑，轮式机载端和主臂机需保留同一份配置。修改后重启相应服务并刷新页面。时间用毫秒，角度用弧度，标为 `_deg` 的字段用度。
+
+| 配置组 | 对应项目 |
+|---|---|
+| `tracking` | 起点、运动中和终点的跟踪误差，夹爪闭合零偏容差 |
+| `motion` | 轮式复现和桌面回起点的关节、夹爪速度及加速度 |
+| `trajectory` | 相邻目标角差、数据断流、时间边界、固定周期拟合精度和规划容量 |
+| `desktop` | MoveIt 插值间隔、回起点、到位稳定性、姿态漂移与反馈时间 |
+| `rest` | 停发后确认停稳的时间、速度和位置变化范围 |
+| `timeouts_ms` | 指令发布、回执、关节反馈、健康状态、起点路径、网页心跳和预检凭据有效期 |
+| `browser_ms` | 浏览器发送心跳的间隔、两种机型预检及其他请求的超时 |
+| `wheeled` | 轮式机型的发送容差、控制租约、静止判定、底盘和升降等姿态容差 |
+
+`tracking.moving_rad` 同时参与多处计算。桌面 30 Hz 每个时间戳只下发一次。下发前按 `trajectory.adjacent_target_rad` 核对相邻两帧目标角差，运动中按 `tracking.moving_rad` 核对实测位置与目标的偏差。两项独立配置。已移除停用的拆分系数、夹爪过渡点和旧版下一帧等待字段。桌面固定周期校验还会用运动与终点容差的差值除以周期，计算夹爪速度余量。
+
+配置只管理本项目的复现参数。设备标定、原厂 URDF 和 MoveIt 参数由设备提供。路径检查、跟踪超差时停发、网页失焦停止和异常急停仍按代码执行，没有新增关闭开关。
+
+## 目录与入口
+
+从仓库根目录启动。现场数据、凭据、标定文件和厂商容器均需单独准备。
+
+```text
+├── desktop.py              桌面双臂服务入口
+├── robot.py                轮式机载服务入口
+├── leader.py               轮式主臂服务入口
+├── xsquare_data/
+│   ├── desktop/            桌面采集、回放和真机复现
+│   ├── wheeled/            主臂状态、录制准备和轮式复现执行器
+│   ├── recording/          采集、录制状态、恢复和导出
+│   ├── playback/           回看、轨迹处理和复现会话
+│   ├── ros/                在厂商容器内运行的脚本
+│   └── tools/              数据检查、迁移和调试
+├── web/                    采集和回放页面
+├── config/                 复现参数与机型配置示例
+├── deploy/                 两种机型的服务模板
+├── tests/                  离线测试和模拟数据
+└── docs/                   分机型部署说明
+```
+
+## 运行依赖
+
+- 实机采集使用设备现有的 Docker 和厂商 ROS 2 环境，视频编码使用带 libx264 的 FFmpeg。两种机型均使用统一入口。
+- [桌面复现](xsquare_data/desktop/motion.py) 和[轮式复现](xsquare_data/wheeled/replay_worker.py) 使用独立 Python 包 `xsquare-robot-core`。数采和 Robot Console 各自安装同一版本的 wheel，互不导入、无须共用虚拟环境。普通采集和视频回放无需加载 SDK。
+
+## 统一 30 Hz 时间轴
+
+桌面和轮式新记录导出时自动裁掉首尾静止段。以主从臂和夹爪中最早、最晚的动作确定范围，轮式还考虑头部、升降和底盘。开头留 9 帧（0.3 秒），结尾留 15 帧（0.5 秒），不足时保留到原边界，不补帧。中途停顿不裁。所有 CSV、视频共用相同区间，帧号和相对时间从零开始，原始来源时间戳保留。裁剪前帧数、起始时间及两端移除帧数记录在 `episode.json` 的 `alignment.trim`。
+
+静止判定使用相对首末位置的变化量，关节和夹爪为 0.003 rad，升降为 0.001 m，底盘按线速度 0.003 m/s 或角速度 0.003 rad/s 判定。全程静止、无法确定边界或运动信号中间缺失时保留整段。
+
+桌面和轮式均先接收原始 ROS 消息。导出的标准目录中，三路 MP4 均为 30 FPS，所有 CSV 共用从 0 开始的 `frame`。主相机首帧为零点，第 n 帧对应 n/30 秒，末帧取距离主相机末次采样最近的网格点。每路视频只编码一次，导出成功后清理临时采样文件。
+
+- `episode.json` 的 `alignment` 记录网格和帧数，`stats` 记录缺失及插值数量。CSV 的 `source_ns` 为网格时间，`raw_source_ns` 和 `raw_source_end_ns` 保存来源，`quality` 标识匹配方式。
+- 相机匹配最近图像，偏差超过 50 ms 时写入黑帧并标记缺失。关节、夹爪及位置按时间插值，四元数使用最短弧 SLERP。超过 100 ms 的断流及区间外数据留空。缺少主相机时仅保存原始记录。
+- 旧记录只读对齐，视频、曲线和真机复现共用同一套目标时刻。运动所需数据缺失会阻止下发。控制器与反馈频率保持原样。桌面快速变化段可在两帧间加入过渡指令，见[桌面说明](docs/desktop.md)。
+- 机载 Python 环境安装 `requirements-motion.txt` 及本地公共包。仅旧版无相机记录的兼容测试用到 C++ 计时程序。
+
+```bash
+mkdir -p bin
+c++ -std=c++17 -O3 xsquare_data/playback/timing.cpp -o bin/replay-clock
+```
+
+## 跨日期任务统计与训练数据导出
+
+[生成质量报告和导出 LeRobot v3](docs/dataset.md)。按机型和 Task 汇总不同日期下的记录，保留每条 Episode 的边界和来源。统计只需标准库，导出依赖单独安装。
+
+## 可选保留原始数据
+
+桌面机启动命令追加 `--keep-raw-data`，例如 `.venv/bin/python desktop.py --keep-raw-data`。轮式机在机载端使用 `.venv/bin/python robot.py --keep-raw-data`。默认关闭，只对新录制生效。已开始的记录即使中断后重试，也沿用录制时的选项。
+
+开启后，每条记录中增加 `raw/manifest.json`、各路未对齐 CSV 和三路原始 MJPEG 文件。以 `raw/` 为路径基准，按 `files` 查文件名，按 `stats` 查实际样本数和频率。每帧 JPEG 的字节范围为 `jpeg_offsets_bytes[i]` 到 `jpeg_offsets_bytes[i+1]`，不含右端点。帧时间取对应 CSV 的 `source_ns`，接收时间取 `received_ns`。原始数据保留首尾静止段，会增加磁盘占用。它保存解析后的传感器值和原始图像，不是完整 rosbag。
+
+常规回放、[桌面末端位姿复现](docs/desktop.md)和训练导出使用顶层对齐数据。不要将 raw 子目录作为额外 Episode 计数。按日期和任务筛选时，可以将同一机型、同一任务、同一字段布局的多天记录组成一个数据集，保留每条记录的边界与来源路径。
 
 ## 先跑离线测试
 
@@ -17,18 +108,18 @@ Record and review multi-camera demonstrations on Quanta X1 Pro and desktop dual-
 
 ```bash
 python3 -m unittest discover -v
-python3 test_desktop.py --fixture /tmp/desktop-example
-python3 inspect_episode.py /tmp/desktop-example/*/episode_000001 --video
+python3 -m tests.test_desktop --fixture /tmp/desktop-example
+python3 -m xsquare_data.tools.inspect_episode /tmp/desktop-example/*/*/episode_000001 --video
 ```
 
 每次生成示例时使用新的空目录。FFmpeg 不可用时媒体集成测试会跳过。开始实机采集前请阅读对应机型的配置说明。
 
 ## 数据布局
 
-每条示教存放在一个批次的独立目录中。相机输出 H.264 MP4 和逐帧时间戳表，其他数据流按原采样频率独立写入 CSV。不同相机的帧号不保证时间相同。跨设备对齐使用 `source_ns`，`received_ns` 用于排查传输和排队延迟。
+按录制开始时的本机日期和任务名建目录。同日同名任务接着编号，换日或换任务从 1 开始。放弃未保存的录制不消耗编号，待导出记录保留编号，已移出的记录不占号。同一编号再次移出时，系统给隐藏目录中的新副本加后缀，保留之前的副本。标准数据按 30 Hz 对齐，每条记录只保存一套文件。
 
 ```text
-episode_000001/
+2027-01-01/sample switch/episode_000001/
 ├── episode.json      # 任务、话题、文件映射、频率和质量告警
 ├── videos/           # front 或 head、left_wrist、right_wrist
 ├── follower/         # 左右臂及夹爪
@@ -36,12 +127,10 @@ episode_000001/
 └── robot/            # 轮式机型的头部、升降和里程计
 ```
 
-录制时使用临时文件。后台核对样本数及视频解码帧数后才发布正式目录。离线查看已有记录可用 `python3 inspect_episode.py <episode目录> --video`。
+## 写盘、导出与资源隔离
 
-## 接口参考
+- **录制时**，主进程通过有界的 `socketpair` 分批传输样本（批量阈值 256 KiB），独立写盘子进程写入临时文件。收尾时执行 `fsync` 并核对字节数。
+- **保存后**，独立导出子进程逐条生成 CSV，按相机顺序将选中的 JPEG 通过有界管道送入 FFmpeg，三路视频均使用 libx264 veryfast、CRF 18 首次编码为 H.264 MP4，保留原分辨率和 30 FPS。已有视频不重新编码，LeRobot 导出直接复用 MP4。样本数与视频解码帧数核对通过后才发布正式目录。导出期间可继续采集，待处理达到 4 条时暂停新录制。
+- **导出失败时**，保留临时数据。检查磁盘空间、子进程配置和 FFmpeg，待录制和导出空闲后在页面重试。异常中断后只能恢复已写入的完整样本，恢复记录需人工复核。关机前确认待导出为零且无失败项。
 
-- [X Square 官方 SDK 示例](https://github.com/X-Square-Robot/sdk_robot)
-- [X Square Robot Console](https://github.com/tangyang0/xsquare-robot-console)
-- [Quanta Codex Control](https://github.com/tangyang0/quanta-codex-control)
-
-本仓库独立维护，无需复制参考仓库中的私有配置或凭据到 Git。
+Linux 上可分别用 `XSQUARE_WRITER_CPUS` 和 `XSQUARE_EXPORT_CPUS` 指定写盘和导出子进程的 CPU，FFmpeg 继承导出进程的设置。导出进程降低调度优先级，有 `ionice` 时还会区分写盘和导出的 I/O 优先级。请按本机 CPU 拓扑、服务允许的 CPU 和厂商保留核心选取，勿跨机型照抄[桌面 .203 的 systemd 示例](docs/desktop.md#资源隔离示例)。

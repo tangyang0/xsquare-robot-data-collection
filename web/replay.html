@@ -1,0 +1,334 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Quanta · 数据回放</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf2f4;color:#173541;font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}main{max-width:1240px;margin:auto;padding:20px 3%}header,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:18px}h1,h2{margin:0;font-size:21px}h2{font-size:16px}a{color:#075e58;text-decoration:none}small,.hint{color:#536c78;font-size:13px}button,select{font:inherit;color:inherit;background:white;border:1px solid #bacbd0;border-radius:9px;padding:8px 14px;cursor:pointer;max-width:100%}button:hover{border-color:#13977d}button:disabled{opacity:.4;cursor:default}#choose{flex:1;min-width:240px}article,details{margin-top:14px;border-radius:15px;padding:18px;background:white;border:1px solid #dce4e6;overflow:auto}#deck{background:#102f3d;color:white;border:none}.cams{display:grid;grid-template-columns:1.33fr 1fr 1fr;gap:12px}video{display:block;width:100%;height:100%;object-fit:contain;background:#071a22}.frame{position:relative;aspect-ratio:4/3}.cams>div:first-child .frame{aspect-ratio:16/9}.cams b{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.cams span{font-size:12px;color:#b0dcd5;font-weight:400}.frame em{position:absolute;inset:0;display:grid;place-items:center;background:#102631;font-style:normal}.frame em[hidden]{display:none}input[type=range]{width:100%;accent-color:#53dbb6;margin:17px 0 12px;cursor:pointer}#deck button,#speed{background:#1d4858;color:white;border-color:#426574}#deck #play{background:#75e2c0;color:#102f3d;min-width:88px;font-weight:650}#clock{margin-left:auto}#warn,#error{background:#fff0dd;color:#92440e;padding:10px 16px;border-radius:10px;margin-top:14px;overflow-wrap:anywhere}#warn:empty,#error:empty{display:none}table{width:100%;border-collapse:collapse;white-space:nowrap}td,th{text-align:right;padding:7px 10px;border-bottom:1px solid #e4ecef}th{font-weight:500;color:#506a76;font-size:13px}td:first-child,th:first-child{text-align:left}canvas{width:100%;height:125px;display:block;cursor:crosshair}summary{cursor:pointer}.tag{border-radius:14px;padding:4px 11px;color:#006855;background:#d9f5e9;font-size:13px}.spread{justify-content:space-between}.key{color:#00796c}.follow{color:#bc5421}#motion{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:760px){.cams{grid-template-columns:1fr 1fr}.cams>div:first-child{grid-column:span 2}main{padding:12px}article{padding:12px}.row{gap:7px}button,select{padding:7px 9px}}
+#deck #play{min-width:126px}
+#deck #physical{display:inline-flex;align-items:center;gap:8px;background:#fff4df;color:#743b06;border:1px solid #f5d3a3;font-weight:650}
+#physical{touch-action:manipulation;user-select:none;min-width:144px;justify-content:center}
+#deck #physical[aria-pressed=true]{background:#bc301e;color:white;border-color:#bc301e}
+#deck #physical[aria-pressed=true]::before{content:'';width:11px;height:11px;background:currentColor;border-radius:2px}
+#live{color:#ffe0a3;font-weight:600}
+#deck p{margin:10px 0 0;font-size:13px}
+.trace{border-top:1px solid #dbe7ea;padding:12px 0 8px}
+.trace .row{font-size:14px;gap:14px}
+.trace strong{margin-right:auto}
+.trace small{display:block;color:#53737d;text-align:right}
+.trace section{position:relative}
+.cursor{position:absolute;top:5px;bottom:5px;width:2px;background:#173541;pointer-events:none}
+#charts h3{background:#edf5f5;padding:8px 12px;border-radius:7px;margin:18px 0 6px}
+@media(max-width:940px){#clock{margin-left:0}#deck .row{gap:8px}}
+.machine{display:flex;flex-wrap:wrap;gap:10px;align-items:center;border-top:1px solid #37606c;padding-top:14px;margin-top:14px}
+.machine label{font-weight:650}.machine small{color:#c4dadf}
+#deck #replayMode,#deck #replayMode option{background:#fff;color:#12343f;color-scheme:light;font-weight:600}
+#deck #replayMode:disabled{opacity:.8}
+#deck #speed option{background:white;color:#12343f}
+.machine:has(#replayMode[hidden]) label{display:none}
+</style>
+<main><header><div class="row"><a id="back" href="/">← 返回采集</a><a hidden id="plainBack" href="/">仅返回页面</a><h1>数据回放</h1></div><span id="captureInfo" class="tag">视频回放不驱动设备</span></header>
+<div class="row"><select id="choose" aria-label="已保存记录"></select><button id="reload">刷新记录</button></div>
+<div id="error" role="status"></div>
+<div id="content" hidden>
+<div id="warn"></div>
+<article id="deck"><div class="cams" id="cams"></div>
+<input id="slider" type="range" min="0" value="0" step="1" aria-label="回放帧">
+<div class="row"><button id="play" type="button" title="只播放画面和传感器数据">▶ 视频回放</button><button id="prev">上一帧</button><button id="next">下一帧</button><button id="tail">最后 2 秒</button>
+<select id="speed" aria-label="速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option selected value="1">1×</option><option value="2">2×</option></select><b id="clock"></b></div>
+<div class="machine"><label for="replayMode">真机复现模式</label><select id="replayMode" hidden aria-label="真机复现模式"><option value="end_pose" selected>末端位姿</option><option value="joint_pos">关节角度</option></select><button id="physical" type="button" aria-pressed="false" title="双臂和夹爪会运动，再点一次停止">真机复现</button><small>仅影响真机动作，视频播放不受影响</small></div>
+<p>请先结束遥操作、对齐起点并确认路径安全。点击真机复现会驱动双臂和夹爪，再点一次或按 Esc 停止。未做碰撞仿真，网页停止不能替代实体急停。</p>
+<div id="live" role="alert"></div></article>
+<article><div class="row spread"><h2>主从臂反馈</h2><small>关节角度 °　·　夹爪为原始位置值　·　缺失反馈显示 —</small></div>
+<table><thead><tr><th>通道</th><th>J1</th><th>J2</th><th>J3</th><th>J4</th><th>J5</th><th>J6</th><th>夹爪</th><th>最近关节样本时差 ms</th></tr></thead><tbody id="rows"></tbody></table>
+<p>点击任意曲线同步定位视频和全部通道。断线表示该时刻缺少反馈。</p>
+<div id="charts"></div></article>
+<details><summary id="summary">采样质量</summary><table><thead><tr><th>数据流</th><th>样本数</th><th>Hz</th><th>最大间隔 ms</th></tr></thead><tbody id="stats"></tbody></table></details>
+<p class="hint">空格仅控制视频播放或暂停，← → 逐帧。视频与曲线共用 30 Hz 帧号，从 #0 开始。旧记录按时间戳匹配最近视频帧，反馈采用线性插值，超过 __MAX_GAP_MS__ ms 的断流不插值。自动检查无法判断任务是否成功。</p></div></main>
+<script>
+const $=id=>document.getElementById(id),labels=['头部','左腕','右腕'],roles=['左主臂','左从臂','右主臂','右从臂']
+let data,idx=0,running=false,runId=0,gen=0,raf=0,items=[],clips=[],rate=1
+const fmt=(x,n=2)=>Number.isFinite(x)?x.toFixed(n):'—'
+function cell(row,value){row.insertCell().textContent=value}
+function near(a,t){let l=0,r=a.length-1;while(l<r){let m=(l+r)>>1;if(a[m]<t)l=m+1;else r=m}return l&&Math.abs(a[l-1]-t)<=Math.abs(a[l]-t)?l-1:l}
+async function req(url){let r=await fetch(url,{cache:'no-store'});if(!r.ok)throw Error(({409:'录制或准备中，结束后再回看。',403:'请刷新页面以重新连接。',422:'记录缺少可读文件，请检查数据。'})[r.status]||'机载服务不可用，请稍后重试。');return r.json()}
+const replayButton=$('physical')
+const replayTimes=__REPLAY_BROWSER_MS__
+let ticket='',replaying=false,lease=0,requestId=0
+const back=$('back'), capture=back.dataset||{}
+let resumeKey=capture.resume||'',returning=false
+function returnLabel(){
+ back.textContent=resumeKey?'← 返回采集 · 回零并恢复遥操作':'← 返回采集'
+ $('plainBack').hidden=!resumeKey
+}
+returnLabel()
+if(capture.owned==='1')$('captureInfo').textContent='遥操作中 · 真机复现将退出遥操作并回位'
+back.onclick=async e=>{
+ if(!resumeKey&&!replaying&&!returning)return
+ e.preventDefault()
+ if(replaying){$('captureInfo').textContent='请先停止真机复现，再返回采集';return}
+ if(returning||!e.isTrusted||document.hidden||!document.hasFocus())return
+ returning=true
+ lockPlayback(true)
+ replayButton.disabled=true
+ replayButton.textContent='恢复遥操作中'
+ $('captureInfo').textContent='主从臂将回零并恢复跟随，请看护急停。'
+ try{
+  const response=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Key':'__TOKEN__'},
+   body:JSON.stringify({cmd:'teach_return',resume_key:resumeKey,confirmed:true}),signal:AbortSignal.timeout(140000)})
+  const state=await response.json()
+  if(!response.ok||state.error||!state.teaching)throw Error(state.error||'未确认遥操作已恢复')
+  location.assign('/')
+ }catch(err){
+  $('captureInfo').textContent=err.message+'，请核对设备状态。'
+  returning=false;lockPlayback(false);replayButton.disabled=false
+ }
+}
+function defaultReplayMode(record){
+ return record.profile==='desktop'&&record.end_pose?'end_pose':'joint_pos'
+}
+async function motionRequest(action,key=ticket){
+ const checkTimeout=data?.profile==='desktop'?replayTimes.desktop_check:replayTimes.wheeled_check
+ const r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Key':'__TOKEN__'},body:JSON.stringify({cmd:'physical_'+action,...(data?.profile==='desktop'?{mode:$('replayMode').value||defaultReplayMode(data)}:{}),...(action==='check'&&capture.owned==='1'?{switch_teach:true}:{}),id:$('choose').value,ticket:key,return_to_start:data?.profile==='desktop',confirmed:action==='start'&&replaying&&!!key}),keepalive:action==='stop',priority:'high',signal:AbortSignal.timeout(action==='check'?checkTimeout:replayTimes.request)})
+ if(r.status===403)throw Error('页面已过期，请刷新后再试。')
+ if(!r.ok)throw Error('请求未确认，请检查设备状态。')
+ const d=await r.json()
+ if(d.resume_key){resumeKey=d.resume_key;returnLabel()}
+ if(d.error&&action==='check')return {reasons:[d.error]};if(d.error)throw Error(d.error);return d
+}
+function lockPlayback(lock){
+ for(const id of ['choose','reload','replayMode','play','slider','speed','prev','next','tail'])$(id).disabled=lock
+ replayButton.setAttribute('aria-pressed',String(lock))
+ replayButton.textContent=lock?'停止复现':'真机复现'
+}
+function idle(message){
+ replaying=false;requestId++;clearTimeout(lease);ticket='';lockPlayback(false)
+ $('live').textContent=message
+}
+function stopReplay(reason=''){
+ if(!replaying)return
+ const key=ticket
+ idle(reason||(key?'已请求停止，请确认实机已停稳。若已开始运动，请核实急停状态。':'已取消，未启动真机。'))
+ if(!key&&!capture.owned)return
+ const n=requestId
+ motionRequest('stop',key).catch(()=>{if(n===requestId)$('live').textContent='停止未确认，请立即检查实机，必要时按实体急停。'})
+}
+async function toggleReplay(e){
+ if(replaying)return stopReplay()
+ if(returning||!e.isTrusted||e.detail>1||!data||document.hidden||!document.hasFocus())return
+ jump(idx);replaying=true;lockPlayback(true)
+ const n=++requestId,id=$('choose').value
+ const live=()=>n===requestId&&replaying
+ const visible=()=>!document.hidden&&document.hasFocus()&&id===$('choose').value
+ $('live').textContent='正在读取记录和核对轨迹，可随时停止。'
+ try{
+  const result=await motionRequest('check')
+  if(!live())return
+  if(!visible())return stopReplay()
+  if(!result.ticket||result.reasons?.length)return idle('未执行 · '+(result.reasons?.join(' · ')||'设备条件未满足'))
+  ticket=result.ticket
+  $('live').textContent='正在准备真机复现，可随时停止。'
+  const pulse=async action=>{
+   if(!live())return
+   if(!visible())return stopReplay()
+   try{
+    const d=await motionRequest(action,ticket)
+    if(!live())return
+    if(!d.active){if(resumeKey)$('captureInfo').textContent='遥操作已退出 · 返回采集将回零并恢复跟随';return idle(d.note||'任务已结束')}
+    $('live').textContent=d.note||'正在复现'
+    // Confirm the desktop worker immediately after the start reply.
+    if(action==='start'&&data?.profile==='desktop')return pulse('hold')
+    lease=setTimeout(()=>pulse('hold'),replayTimes.heartbeat_interval)
+   }catch(err){if(live())stopReplay(err.message+'，请检查设备是否已停止。')}
+  }
+  pulse('start')
+ }catch(err){if(live())idle('未执行 · '+err.message)}
+}
+replayButton.onclick=toggleReplay
+replayButton.onkeydown=e=>{if(e.repeat||e.code==='Space')e.preventDefault()}
+for(const e of ['pagehide','blur'])window.addEventListener(e,()=>stopReplay())
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopReplay()})
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&replaying){e.preventDefault();stopReplay()}})
+async function reviewStatus(){
+ try{
+  if(document.hidden||returning||replaying)return
+  const r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Key':'__TOKEN__'},
+   body:JSON.stringify({cmd:'review_status'}),signal:AbortSignal.timeout(4000)})
+  if(!r.ok)return
+  const state=await r.json()
+  if(replaying||returning)return
+  if(state.recording){location.replace('/');return}
+  if(state.resume_key!==undefined&&state.resume_key!==resumeKey){
+   resumeKey=state.resume_key;returnLabel()
+   $('captureInfo').textContent=resumeKey?'遥操作已退出':'视频回放不驱动设备'
+  }
+ }catch{}finally{setTimeout(reviewStatus,2000)}
+}
+if(capture.owned!==undefined)reviewStatus()
+function pause(){runId++;running=false;cancelAnimationFrame(raf);clips.forEach(x=>x.v.pause());$('play').textContent='▶ 视频回放'}
+function clear(){pause();traces=[];$('charts').replaceChildren();$('live').textContent='';data=null;for(let x of clips){x.v.removeAttribute('src');x.v.load()}clips=[];$('content').hidden=true;$('cams').replaceChildren()}
+function render(n,exact=true){
+ if(!data)return
+ let a=data.timeline
+ idx=Math.min(a.length-1,Math.max(0,n));let t=a[idx]
+ $('slider').value=idx;$('clock').textContent=fmt(t,3)+' / '+fmt(a.at(-1),3)+' s　#'+idx+' / #'+(a.length-1)
+ clips.forEach(({v,c,label,mask})=>{
+ if(v.error)return
+ const f=c.frames[idx]
+ mask.hidden=f!=null
+ label.textContent='#'+idx+(f==null?' · 缺帧':data.aligned?'':' · 原帧 '+f)
+ // Aligned MP4s contain a black placeholder even for a missing image.
+ if(!c.frames.length||v.readyState<1||(!data.aligned&&f==null))return
+ if(!exact&&v.seeking)return
+ const pts=((data.aligned?idx:f)+.25)/c.fps
+ if(Math.abs(v.currentTime-pts)>=(exact ? 0.001 : data.aligned ? Infinity : 1/c.fps))v.currentTime=pts
+ })
+ const rows=$('rows')
+ if(exact||!rows.rows.length)rows.replaceChildren()
+ data.signals.forEach(([arm,grip],i)=>{
+  if(data.leader===false&&i%2===0)return
+  const j=data.leader===false?(i-1)/2:i
+  const r=rows.rows[j]||rows.insertRow()
+  const values=[roles[i],...Array.from({length:6},(_,k)=>fmt(arm[idx][0]?.[k],3)),fmt(grip[idx][0]?.[0],4),fmt(arm[idx][1],1)]
+  values.forEach((value,k)=>{const item=r.cells[k]||r.insertCell();if(item.textContent!==value)item.textContent=value})
+ })
+ plot()
+}
+let traces=[],chartWidth=0
+function buildCharts(){
+ const root=$('charts')
+ root.replaceChildren();traces=[]
+ chartWidth=root.clientWidth
+ const a=data.timeline,duration=a.at(-1)-a[0]
+ for(const side of [0,2]){
+  const label=side?'右臂':'左臂'
+  const title=document.createElement('h3');title.textContent=label;root.append(title)
+  for(let k=0;k<7;k++){
+   const row=document.createElement('div'),name=label+' '+(k===6?'夹爪':'J'+(k+1)+' (°)')
+   row.className='trace'
+   row.innerHTML='<div class="row"><strong></strong><b class="key"></b><b class="follow"></b></div><section><canvas></canvas><i class="cursor"></i></section><small></small>'
+   root.append(row)
+   row.querySelector('strong').textContent=name
+   const c=row.querySelector('canvas'),w=c.width=Math.max(180,chartWidth)*2,h=c.height=250
+   c.setAttribute('aria-label',name+' 反馈曲线')
+   const series=data.signals.slice(side,side+2).map((p,j)=>!j&&data.leader===false?[]:p[k===6?1:0].map(r=>r[0]?.[k===6?0:k]))
+   drawChart(c.getContext('2d'),w,h,series)
+   c.onclick=e=>{
+    if(replaying)return
+    const box=c.getBoundingClientRect()
+    jump(near(a,a[0]+duration*((e.clientX-box.left)*w/box.width-110)/(w-130)))
+   }
+   const values=row.querySelectorAll('b')
+   values[0].hidden=data.leader===false
+   traces.push({series,values,cursor:row.querySelector('i'),time:row.querySelector('small'),w})
+  }
+ }
+}
+function plot(){
+ if(!data)return
+ const a=data.timeline,elapsed=a[idx]-a[0],duration=a.at(-1)-a[0]
+ for(const {series,values,cursor,time,w} of traces){
+  cursor.style.left=100*(110+(w-130)*elapsed/(duration||1))/w+'%'
+  time.textContent='#'+idx+' · '+fmt(elapsed,3)+' / '+fmt(duration,3)+' s'
+  values.forEach((item,j)=>{const text=(j?'━ 从臂 ':'━ 主臂 ')+fmt(series[j][idx],3);if(item.textContent!==text)item.textContent=text})
+ }
+}
+function drawChart(g,w,h,series){
+ let low=Infinity,high=-Infinity
+ for(let s of series)for(let v of s)if(Number.isFinite(v)){low=Math.min(low,v);high=Math.max(high,v)}
+ if(!Number.isFinite(low)){g.font='24px sans-serif';g.fillStyle='#53737d';g.fillText('无有效反馈',110,h/2);return}
+ if(low===high){low-=0.01;high+=0.01}
+ const dx=t=>110+(w-130)*(t-data.timeline[0])/(data.timeline.at(-1)-data.timeline[0]||1),dy=v=>h-25-(h-50)*(v-low)/(high-low||1)
+ g.font='21px sans-serif'
+ for(let n=0;n<=2;n++){let v=low+n*(high-low)/2;g.fillStyle='#53737d';g.fillText(fmt(v,3),2,dy(v)+6);g.fillStyle='#dbe7ea';g.fillRect(110,dy(v),w-130,1)}
+ series.forEach((s,j)=>{g.beginPath();g.lineWidth=3;g.strokeStyle=j?'#bc5421':'#00796c';let first=true;s.forEach((v,i)=>{if(!Number.isFinite(v)){first=true;return}g[first?'moveTo':'lineTo'](dx(data.timeline[i]),dy(v));first=false});g.stroke()})
+}
+function jump(i){pause();render(i)}
+// A legacy MP4 has its own mean FPS. Its decoder clock cannot drive the grid.
+function tick(live,session,start,first){
+ if(!running||session!==runId)return
+ const master=live[0].v
+ if(master.error){pause();$('error').textContent='主视频无法解码';return}
+ const n=data.aligned?Math.floor(master.currentTime*data.hz):
+  first+Math.floor((performance.now()-start)*rate*data.hz/1000)
+ if((data.aligned&&master.ended)||n>=data.timeline.length){jump(data.timeline.length-1);return}
+ if(n!==idx)render(n,false)
+ if(data.aligned&&!master.seeking&&master.readyState>=2){
+  // Keep decoders running. Repeated seeks to the master can starve a slower decoder.
+  const now=performance.now()
+  for(const clip of live.slice(1)){
+   const v=clip.v
+   if(v.seeking||v.readyState<2||v.error){clip.behindSince=null;continue}
+   const drift=master.currentTime-v.currentTime
+   const gap=Math.abs(drift)
+   if(gap>.35){
+    clip.behindSince??=now
+    if(now-clip.behindSince>=400&&now>=(clip.nextSeek??0)){
+     v.currentTime=master.currentTime
+     clip.nextSeek=now+3000
+     clip.behindSince=null
+     continue
+    }
+   }else clip.behindSince=null
+   // Hysteresis avoids flipping the playback rate on every frame.
+   if(gap>.08)clip.trim=Math.sign(drift)*.06
+   else if(gap<.03||clip.trim*drift<0)clip.trim=0
+   const target=rate*(1+(clip.trim||0))
+   if(Math.abs(v.playbackRate-target)>.001)v.playbackRate=target
+  }
+ }
+ raf=requestAnimationFrame(()=>tick(live,session,start,first))
+}
+async function toggle(){
+ if(!data||replaying)return
+ if(running){jump(idx);return}
+ if(idx===data.timeline.length-1)render(0)
+ const live=clips.filter(x=>x.c.frames.some(f=>f!=null)&&!x.v.error)
+ if(!live.length){$('error').textContent='没有可播放的视频';return}
+ const session=++runId;running=true;$('play').textContent='Ⅱ 暂停视频'
+ try{
+  await Promise.all(live.map(clip=>{
+   clip.behindSince=null;clip.nextSeek=0;clip.trim=0
+   clip.v.playbackRate=rate
+   return clip.v.play()
+  }))
+  tick(live,session,performance.now(),idx)
+ }catch(e){
+  if(session===runId){pause();$('error').textContent='视频播放失败 · '+e.message}
+ }
+}
+async function load(){
+ const id=++gen;clear();$('error').textContent='正在读取时间戳与关节数据…'
+ try{
+ const base='/review/'+$('choose').value.split('/').map(encodeURIComponent).join('/')+'/',d=await req(base+'data')
+ if(id!==gen)return
+ data=d
+ $('replayMode').hidden=!d.end_pose
+ $('replayMode').value=defaultReplayMode(d)
+ labels[0]=d.profile==='desktop'?'正面':'头部';$('slider').max=d.timeline.length-1;$('content').hidden=false;$('error').textContent=''
+ $('warn').textContent=d.warnings.length?'请复核　'+d.warnings.join(' · '):''
+ $('summary').textContent='采样质量 · '+d.streams.length+' 路数据'
+ $('stats').replaceChildren();for(const s of d.streams){let row=$('stats').insertRow();s.forEach(v=>cell(row,v))}
+ buildCharts()
+ d.cameras.forEach((c,i)=>{
+ let box=document.createElement('div');box.innerHTML='<b>'+labels[i]+'<span></span></b><div class="frame"><video muted playsinline preload="auto"></video><em>无可用画面</em></div>';$('cams').append(box)
+ const v=box.querySelector('video'),label=box.querySelector('span'),mask=box.querySelector('em')
+ clips.push({v,c,label,mask})
+ if(c.frames.length){v.onloadedmetadata=()=>{if(id===gen&&(!running||!data.aligned))render(idx)};v.onerror=()=>{if(id===gen){mask.textContent='视频无法读取';mask.hidden=false}};v.src=base+c.name}
+ })
+ render(0)
+ }catch(e){if(id===gen)$('error').textContent=e.message}
+}
+async function list(){
+ const old=$('choose').value;gen++;clear();$('error').textContent='读取历史记录…'
+ try{items=await req('/review/list');$('choose').replaceChildren();for(let x of items)$('choose').add(new Option((x.date?x.date+'　·　':'')+x.task+'　·　'+(x.number?'第 '+String(x.number).padStart(6,'0')+' 条':x.id)+'　·　'+fmt(x.seconds,3)+' s'+(x.issues?'　⚠':''),x.id))
+ if(!items.length){$('error').textContent='暂无已保存的记录，待转码完成后刷新。';return}
+ if(items.some(x=>x.id===old))$('choose').value=old
+ await load()}catch(e){$('error').textContent=e.message}
+}
+$('reload').onclick=list;$('choose').onchange=load;$('play').onclick=toggle
+$('slider').oninput=e=>jump(+e.target.value);$('prev').onclick=()=>jump(idx-1);$('next').onclick=()=>jump(idx+1)
+$('tail').onclick=()=>{jump(near(data.timeline,data.timeline.at(-1)-2));toggle()}
+$('speed').onchange=e=>{rate=+e.target.value;if(running){jump(idx);toggle()}}
+new ResizeObserver(()=>{if(data&&chartWidth!==$('charts').clientWidth){buildCharts();plot()}}).observe($('charts'))
+onkeydown=e=>{if(replaying||!data||e.target.tagName==='SELECT'||e.altKey||e.ctrlKey||e.metaKey)return;if(['Space','ArrowLeft','ArrowRight'].includes(e.code)){e.preventDefault();if(e.code==='Space'){if(!e.repeat)toggle()}else jump(idx+(e.code==='ArrowRight'?1:-1))}}
+document.onvisibilitychange=()=>{if(document.hidden&&running)jump(idx)}
+list()
+</script></html>

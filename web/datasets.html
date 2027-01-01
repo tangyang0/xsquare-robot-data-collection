@@ -1,0 +1,141 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>X Square · 数据管理</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eff4f4;color:#163644;font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1120px;padding:24px;margin:auto}header,.row,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.spread{justify-content:space-between}h1,h2,p{margin:0}h1{font-size:22px}h2{font-size:18px}
+a{color:#066958;text-decoration:none;font-weight:600}nav{background:#dce8e7;padding:5px;border-radius:12px;gap:4px}
+nav a{color:#455e68;padding:8px 18px;border-radius:8px}nav a.selected{background:white;color:#076651;box-shadow:0 2px 5px #18333312}
+section{background:white;border-radius:16px;border:1px solid #d7e3e4;margin-top:18px;padding:20px}
+p,small{color:#58707a}small{font-size:13px}button,input,select{font:inherit;accent-color:#08745f}
+button,select,input[type=date]{color:#153d46;background:#fff;border:1px solid #bed1d3;border-radius:9px;padding:8px 12px;max-width:100%}
+button,select,input[type=checkbox],label{cursor:pointer}button:disabled{opacity:.55;cursor:default}button:hover{border-color:#078067}
+#go{background:#08745f;font-weight:650;color:white;padding:11px 24px}label{display:inline-flex;align-items:center;gap:6px}
+#filters{margin:16px 0}#tasks{gap:8px;max-height:135px;overflow:auto}#tasks label{border:1px solid #d6e4e4;padding:6px 10px;border-radius:8px}
+input[type=checkbox]{width:16px;height:16px}#list{overflow:auto;max-height:42vh;border:1px solid #dae5e7;border-radius:10px;margin:15px 0}
+table{border-collapse:collapse;width:100%;text-align:left;white-space:nowrap}td,th{padding:9px 14px;border-bottom:1px solid #e8eeee}
+th{background:#f1f6f6;position:sticky;top:0;color:#486269;font-size:14px}tr:last-child td{border:0}
+tr:has(:checked){background:#f3fbf8}td:last-child{color:#096d58}td.alert:last-child,#error{color:#af3e22}
+#count{font-size:17px;color:#096653;font-weight:650}#path,#error{overflow-wrap:anywhere;white-space:pre-wrap}#path{margin:8px 0;color:#34565a}
+iframe{width:100%;height:65vh;border:0;margin-top:14px;border-radius:10px}#error:not(:empty){padding-top:12px}
+[hidden]{display:none!important}@media(max-width:650px){main{padding:12px}section{padding:13px}td,th{padding:8px}}
+</style>
+<main><header><div class="row"><a href="/">← 返回采集</a><h1>数据管理</h1></div>
+<nav><a id="stats" href="#stats">质量分析</a><a id="export" href="#export">LeRobot 导出</a></nav></header>
+<section>
+<div class="row spread"><h2 id="heading">选择数据</h2><button id="refresh">刷新记录</button></div>
+<p id="intro"></p>
+<div class="row" id="filters">
+<select id="scope" aria-label="选择范围"><option value="one">单任务</option><option value="many">多任务合并</option><option value="pick">自选 Episode</option></select>
+<select id="task" aria-label="任务"></select>
+<label>从 <input type="date" id="start"></label><label>至 <input type="date" id="end"></label></div>
+<div class="row" id="tasks" hidden></div>
+<div id="list"><table><thead><tr><th><input id="all" type="checkbox" aria-label="全选当前列表"></th><th>日期</th><th>任务</th><th>Episode</th><th>时长</th><th>采集提示</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="row spread"><div><div id="count"></div><small id="detail"></small></div><button id="go" disabled>生成质量报告</button></div>
+<div id="error" role="alert"></div>
+</section>
+<section id="result" hidden><div class="row spread"><h2 id="status" role="status"></h2><a id="download" hidden download="quality.html">下载报告</a></div>
+<div id="path"></div><iframe sandbox title="质量报告" id="report" hidden></iframe></section>
+</main>
+<script>
+const $=id=>document.getElementById(id)
+let items=[],shown=[],chosen=new Set(),base='',running=false,submitting=false,reportUrl='',current='',timer
+const analysis=()=>location.hash!=='#export'
+async function api(cmd,fields={}){
+ const r=await fetch('/dataset-api',{method:'POST',headers:{'Content-Type':'application/json','X-Key':'__TOKEN__'},body:JSON.stringify({cmd,...fields})})
+ if(!r.ok)throw Error('连接已失效，请刷新页面')
+ const d=await r.json()
+ if(d.error)throw Error(d.error)
+ return d
+}
+function count(){
+ const selected=shown.filter(e=>chosen.has(e.id)),n=selected.length
+ $('count').textContent='已选 '+n+' / '+shown.length+' 条 · '+selected.reduce((s,e)=>s+e.seconds,0).toFixed(1)+' 秒'
+ $('all').disabled=!shown.length
+ $('all').checked=!!n&&n===shown.length
+ $('all').indeterminate=!!n&&n<shown.length
+ $('go').disabled=!n||running||submitting
+}
+function label(){
+ if(current&&!running)$('result').hidden=!current.includes(analysis()?'/quality-':'/lerobot-')
+ $('stats').className=analysis()?'selected':''
+ $('export').className=analysis()?'':'selected'
+ $('heading').textContent=analysis()?'质量分析':'LeRobot v3 导出'
+ $('intro').textContent=analysis()?'按任务统计帧数、时长、缺帧和关节分布。只分析已保存的记录。':'直接复用三路 MP4，不二次编码。保留主从臂状态、末端位姿、速度、力矩、时间戳和已有 raw 数据。'
+ $('go').textContent=analysis()?'生成质量报告':'开始 LeRobot 导出'
+ $('detail').textContent=analysis()?'可取消勾选不需要的记录。':'保存到机器人 '+base+'，不上传。'
+ $('error').textContent=''
+ count()
+}
+function draw(reset=true){
+ const mode=$('scope').value
+ $('task').hidden=mode!=='one';$('tasks').hidden=mode!=='many'
+ const tasks=new Set([...$('tasks').querySelectorAll('input:checked')].map(t=>t.value))
+ shown=items.filter(e=>(mode==='pick'||(mode==='many'?tasks.has(e.task):e.task===$('task').value))&&
+   (!$('start').value||e.date>=$('start').value)&&(!$('end').value||e.date<=$('end').value))
+ if(reset)chosen=new Set(mode==='pick'?[]:shown.map(e=>e.id))
+ $('rows').replaceChildren()
+ for(const e of shown){
+  const row=$('rows').insertRow(), box=document.createElement('input')
+  box.type='checkbox';box.checked=chosen.has(e.id);box.setAttribute('aria-label',e.id)
+  box.onchange=()=>{if(box.checked)chosen.add(e.id);else chosen.delete(e.id);count()}
+  row.insertCell().append(box)
+  for(const val of [e.date,e.task,e.id.split('/').pop(),e.seconds.toFixed(2)+' 秒'])row.insertCell().textContent=val
+  const mark=row.insertCell();mark.textContent=e.issues?e.issues+' 条提示':'无提示';if(e.issues)mark.className='alert'
+ }
+ if(!shown.length)$('rows').insertRow().insertCell().textContent='暂无匹配记录'
+ count()
+}
+async function refresh(){
+ const d=await api('list');items=d.items;base=d.output
+ const prev=$('task').value
+ $('tasks').replaceChildren();$('task').replaceChildren()
+ for(const t of new Set(items.map(e=>e.task))){
+  $('task').add(new Option(t,t))
+  const l=document.createElement('label'),box=document.createElement('input')
+  box.type='checkbox';box.value=t;box.checked=true;l.append(box,t);$('tasks').append(l)
+ }
+ if(items.some(e=>e.task===prev))$('task').value=prev
+ label();draw()
+}
+function fail(err){$('error').textContent=err.message}
+async function status(){
+ clearTimeout(timer)
+ try{
+  const job=await api('status')
+  running=job.state==='running'
+  count()
+  if(!job.state)return
+  $('result').hidden=!running&&job.kind!==(analysis()?'stats':'export')
+  $('status').textContent=(job.kind==='stats'?'质量报告':'LeRobot 导出')+' · '+job.count+' 条 · '+({running:'处理中',done:'已完成',failed:'失败'})[job.state]
+  $('path').textContent=job.message||(running?'正在后台处理，可以离开本页。':'机器人路径　'+job.path)
+  if(current!==job.path){
+   current=job.path
+   $('report').hidden=$('download').hidden=true
+   if(reportUrl)URL.revokeObjectURL(reportUrl)
+   reportUrl=''
+  }
+  if(job.kind==='stats'&&job.state==='done'&&!reportUrl){
+   const {html}=await api('report')
+   $('report').srcdoc=html
+   reportUrl=URL.createObjectURL(new Blob([html],{type:'text/html'}))
+   $('download').href=reportUrl
+   $('report').hidden=$('download').hidden=false
+  }
+ }catch(e){fail(e)}finally{if(running)timer=setTimeout(status,1400)}
+}
+$('go').onclick=async()=>{
+ $('error').textContent=''
+ submitting=true;count()
+ try{
+  await api(analysis()?'stats':'export',{episodes:shown.filter(e=>chosen.has(e.id)).map(e=>e.id)})
+  await status()
+  $('result').scrollIntoView({block:'nearest'})
+ }catch(e){fail(e)}finally{submitting=false;count()}
+}
+$('all').onchange=()=>{chosen=new Set($('all').checked?shown.map(e=>e.id):[]);draw(false)}
+for(const k of ['task','tasks','scope','start','end'])$(k).onchange=()=>draw()
+$('refresh').onclick=()=>refresh().catch(fail)
+window.onhashchange=label
+refresh().then(status).catch(fail)
+</script></html>
