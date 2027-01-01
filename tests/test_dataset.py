@@ -5,10 +5,19 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from xsquare_data.recording.export_episode import FFMPEG
 from xsquare_data.tools.dataset import STREAMS, select, summary
-from xsquare_data.tools.lerobot_export import cameras, export
+from xsquare_data.tools.lerobot_export import cameras, export, prepare_episode
+
+
+def fail_once_after_snapshot(job):
+    retry = job[1].exists()
+    result = prepare_episode(job)
+    if job[1].name == "episode_000001" and not retry:
+        raise MemoryError("simulated worker pressure")
+    return result
 
 
 class DatasetTests(unittest.TestCase):
@@ -73,7 +82,6 @@ class DatasetTests(unittest.TestCase):
             select(self.root, "desktop", episodes=[b], exclude=[b])
 
     def test_selection_file(self):
-        from unittest.mock import patch
         from xsquare_data.tools.dataset import main
         a = self.record("2027-01-01").relative_to(self.root).as_posix()
         b = self.record("2027-01-02", "pick cube").relative_to(self.root).as_posix()
@@ -89,7 +97,7 @@ class DatasetTests(unittest.TestCase):
     def test_roundtrip(self):
         from lerobot.datasets.lerobot_dataset import LeRobotDataset
         for day, task in (("2027-01-01","sample switch"),("2027-01-02","sample switch"),
-                          ("2027-01-03","pick cube")):
+                          ("2027-01-03","pick cube"),("2027-01-04","pick cube")):
             folder = self.record(day, task)
             subprocess.run([str(FFMPEG),"-loglevel","error","-f","lavfi","-i",
                             f"color=c={'red' if day.endswith('01') else 'blue'}:size=64x48:rate=30","-frames:v","6","-c:v","libx264",
@@ -117,9 +125,22 @@ class DatasetTests(unittest.TestCase):
         for mode, selected in [("multi",multi), ("selected",select(
                 self.root,"desktop",episodes=[multi[2][0],multi[0][0]]))]:
             out = self.root/mode
-            export(selected,out,"desktop")
+            if mode == "multi":
+                with patch("xsquare_data.tools.lerobot_export.prepare_episode", fail_once_after_snapshot):
+                    export(selected,out,"desktop")
+            else:
+                export(selected,out,"desktop")
             ds = LeRobotDataset(repo_id="local/xsquare_desktop",root=out,video_backend="pyav")
             sources = json.loads((out/"meta/xsquare_sources.json").read_text())
+            for view in cameras("desktop"):
+                key = "observation.images." + view
+                mean = ds.meta.stats[key]["mean"].reshape(-1)
+                red = sum(name.startswith("2027-01-01") for name, _, _ in selected) / len(selected)
+                self.assertAlmostEqual(float(mean[0]), red, delta=0.02)
+                self.assertAlmostEqual(float(mean[2]), 1-red, delta=0.02)
+                for i, (_, folder, _) in enumerate(selected):
+                    video = out / ds.meta.get_video_file_path(i, key)
+                    self.assertEqual(video.read_bytes(), (folder / "clip.mp4").read_bytes())
             self.assertEqual(ds.num_episodes, len(selected))
             self.assertEqual(len(ds), 6*len(selected))
             self.assertEqual(set(sources["tasks"]), {"pick cube","sample switch"})

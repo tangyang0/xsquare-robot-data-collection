@@ -5,28 +5,30 @@ import json
 import os
 import shutil
 import tempfile
-from contextlib import ExitStack
+from contextlib import closing
 from pathlib import Path
 
 from xsquare_data.playback.replay import file_at
 from .dataset import STREAMS, positions
+from .episode_pool import ordered_results
 from .export_fields import QUALITY, archive, extra_frames, schema
 
 
 class VideoStatistics:
     """LeRobot 0.4.4 streaming hook. No codec, temporary images or video writes."""
 
+    def __init__(self, stats):
+        self.stats = stats
+
     def start_episode(self, video_keys, temp_dir):
-        from lerobot.datasets.compute_stats import RunningQuantileStats
-        self.stats = {key: RunningQuantileStats() for key in video_keys}
+        pass
 
     def feed_frame(self, key, image):
-        from lerobot.datasets.compute_stats import auto_downsample_height_width
-        chw = auto_downsample_height_width(image.transpose(2, 0, 1))
-        self.stats[key].update(chw.transpose(1, 2, 0).reshape(-1, 3))
+        # Real frames have already been decoded and measured in the worker.
+        pass
 
     def finish_episode(self):
-        return {key: (None, tracker.get_statistics()) for key, tracker in self.stats.items()}
+        return {key: (None, stats) for key, stats in self.stats.items()}
 
     def cancel_episode(self):
         self.stats = {}
@@ -103,6 +105,37 @@ def vectors(folder, meta):
         yield columns, values
 
 
+def prepare_episode(job):
+    import av
+    from lerobot.datasets.compute_stats import RunningQuantileStats, auto_downsample_height_width
+
+    (name, source, meta), folder, views = job
+    # Only publish complete snapshots. Reuse them when retrying a broken pool.
+    if not folder.exists():
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
+            snapshot = Path(tmp) / "snapshot"
+            archive(source, meta, snapshot)
+            snapshot.rename(folder)
+    shapes, stats = {}, {}
+    for view in views:
+        key = "observation.images." + view
+        tracker = RunningQuantileStats()
+        count = 0
+        with av.open(str(file_at(folder, meta["files"][view]["video"]))) as movie:
+            movie.streams.video[0].thread_count = 1
+            for image in image_rows(folder, meta, view, movie):
+                if shapes.setdefault(key, image.shape) != image.shape:
+                    raise ValueError(f"{name} 相机尺寸不一致")
+                chw = auto_downsample_height_width(image.transpose(2, 0, 1))
+                tracker.update(chw.transpose(1, 2, 0).reshape(-1, 3))
+                count += 1
+        if count != meta["alignment"]["frames"]:
+            raise ValueError(f"{name} 帧数不一致")
+        stats[key] = tracker.get_statistics()
+    return shapes, stats
+
+
 def export(items, output, profile):
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
@@ -122,7 +155,6 @@ def export(items, output, profile):
     if errors:
         raise ValueError("\n".join(errors))
 
-    import av
     import numpy as np
     Dataset = video_dataset()
 
@@ -132,19 +164,19 @@ def export(items, output, profile):
         root = Path(tmp) / "dataset"
         ds = None
         sources = []
+        jobs = [(item, Path(tmp) / "xsquare_originals" / f"episode_{i:06d}", views)
+                for i, item in enumerate(items)]
         try:
-            for index, (name, folder, meta) in enumerate(items):
-                original = f"xsquare_originals/episode_{index:06d}"
-                archive(folder, meta, Path(tmp) / original)
-                folder = Path(tmp) / original
-                count = 0
-                with ExitStack() as stack:
-                    movies = [stack.enter_context(av.open(str(file_at(folder, meta["files"][k]["video"]))))
-                              for k in views]
-                    images = [image_rows(folder, meta, k, movie) for k, movie in zip(views, movies)]
+            with closing(ordered_results(prepare_episode, jobs)) as prepared:
+                for index, (shapes, stats) in enumerate(prepared):
+                    (name, _, meta), folder, _ = jobs[index]
+                    original = str(folder.relative_to(tmp))
+                    # LeRobot validates shape on add_frame but streaming video
+                    # columns never enter parquet. MP4 bytes come from the snapshot.
+                    pixels = {k: np.broadcast_to(np.uint8(0), shape) for k, shape in shapes.items()}
+                    count = 0
                     extras = extra_frames(folder, meta, groups, extra_features)
-                    for (columns, values), extra, *rgb in zip(vectors(folder, meta), extras, *images, strict=True):
-                        pixels = {"observation.images."+key: im for key, im in zip(views, rgb)}
+                    for (columns, values), extra in zip(vectors(folder, meta), extras, strict=True):
                         if ds is None:
                             layout = columns
                             features = {
@@ -157,20 +189,21 @@ def export(items, output, profile):
                             ds = Dataset.create(repo_id="local/xsquare_"+profile, root=root,
                                 robot_type="xsquare_"+profile, fps=30, features=features,
                                 video_backend="pyav", streaming_encoding=False)
-                            ds._streaming_encoder = VideoStatistics()
+                        if count == 0:
+                            ds._streaming_encoder = VideoStatistics(stats)
                         if columns != layout or any(im.shape != features[k]["shape"] for k,im in pixels.items()):
                             raise ValueError(f"{name} 关节顺序或相机尺寸不一致")
                         ds.add_frame({"task":meta["task"], "observation.state":np.asarray(values[:14], np.float32),
                                       "action":np.asarray(values[14:], np.float32), **extra, **pixels})
                         count += 1
-                if count != meta["alignment"]["frames"]:
-                    raise ValueError(f"{name} 帧数不一致")
-                ds.video_frames = count
-                ds.archived_videos = {"observation.images."+k: file_at(folder, meta["files"][k]["video"])
-                                      for k in views}
-                ds.save_episode()
-                sources.append(dict(original=original, episode_index=index, source=name, task=meta["task"], frames=count,
-                                    time_origin_ns=meta["time_origin_ns"], warnings=meta.get("warnings", [])))
+                    if count != meta["alignment"]["frames"]:
+                        raise ValueError(f"{name} 帧数不一致")
+                    ds.video_frames = count
+                    ds.archived_videos = {"observation.images."+k: file_at(folder, meta["files"][k]["video"])
+                                          for k in views}
+                    ds.save_episode()
+                    sources.append(dict(original=original, episode_index=index, source=name, task=meta["task"], frames=count,
+                                        time_origin_ns=meta["time_origin_ns"], warnings=meta.get("warnings", [])))
         finally:
             if ds is not None:
                 ds.finalize()
