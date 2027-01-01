@@ -1,4 +1,4 @@
-"""Desktop edition. Local web recorder and player. Never sends motion commands."""
+"""Desktop edition. Local web recorder and player. Desktop motion is opt-in."""
 
 import argparse, collections, json, os, re, secrets, signal, socket, subprocess, threading, time
 from pathlib import Path
@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie
 import robot as r
 import replay
+from desktop_motion import ACTIONS, install
 from runstream import launch
 
 HERE = Path(__file__).resolve().parent
@@ -124,6 +125,30 @@ def configure(cfg, root):
             raise ValueError("Use a dedicated desktop data directory")
 
 
+def render_page(url, motion):
+    page = (HERE / ("desktop.html" if url == "/" else "replay.html")).read_text()
+    if url == "/replay":
+        if not motion:
+            page = page.replace(
+                'id="physical"', 'id="physical" hidden disabled style="display:none"'
+            )
+        page = (
+            page.replace(
+                "视频回放不驱动设备",
+                "桌面双臂 · 真机复现已启用" if motion else "桌面双臂 · 只读回放",
+            )
+            .replace("Quanta · 数据回放", "Desktop · 数据回放")
+            .replace("未做碰撞仿真，", "工位检查仅覆盖已建模物体，")
+            .replace("动作复现 · 离线预检", "桌面动作复现")
+        )
+    elif motion:
+        page = page.replace("只读采集", "采集 · 复现已启用").replace(
+            "录制不会接管、回零或改变姿态。",
+            "录制不会接管。回放页可申请实机控制，执行前请清空工作区。",
+        )
+    return page.replace("__TOKEN__", TOKEN)
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -152,20 +177,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local():
             return self.send_error(403)
         if self.path in ("/", "/replay"):
-            page = (
-                HERE / ("desktop.html" if self.path == "/" else "replay.html")
-            ).read_text()
-            if self.path == "/replay":
-                page = (
-                    page.replace(
-                        'id="physical"',
-                        'id="physical" hidden disabled style="display:none"',
-                    )
-                    .replace("视频回放不驱动设备", "桌面双臂 · 只读回放")
-                    .replace("动作复现 · 离线预检", "桌面采集")
-                    .replace("Quanta · 数据回放", "Desktop · 数据回放")
-                )
-            return self.reply(page.replace("__TOKEN__", TOKEN).encode(), "text/html")
+            return self.reply(
+                render_page(self.path, self.server.motion is not None).encode(),
+                "text/html",
+            )
         route = replay.ROUTE.fullmatch(self.path)
         cookie = SimpleCookie(self.headers.get("Cookie", ""))
         if (
@@ -175,7 +190,10 @@ class Handler(BaseHTTPRequestHandler):
         ):
             return self.send_error(403)
         replay.read_response(
-            self, r.root, route, lambda: r.db is not None or r.stopping.is_set()
+            self,
+            r.root,
+            route,
+            lambda: r.db is not None or r.stopping.is_set() or r.reproduction.active,
         )
 
     def do_POST(self):
@@ -191,9 +209,12 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < n <= 4096:
                 raise ValueError("Invalid request size")
             body = json.loads(self.rfile.read(n))
-            if body["cmd"] not in COMMANDS:
+            if body["cmd"] in ACTIONS and self.server.motion is not None:
+                data = self.server.motion.handle(body, r)
+            elif body["cmd"] in COMMANDS:
+                data = r.request(body)
+            else:
                 return self.send_error(403)
-            data = r.request(body)
         except Exception as e:
             data = {"error": str(e) or "Request failed"}
         self.reply(json.dumps(data).encode(), "application/json")
@@ -207,6 +228,11 @@ def main():
     )
     parser.add_argument("--port", type=int, default=18127)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument(
+        "--motion-console",
+        type=Path,
+        help="Opt in to physical replay using a trusted local xsquare-robot-console checkout",
+    )
     a = parser.parse_args()
     cfg = json.loads(a.config.read_text())
     configure(cfg, a.data)
@@ -226,6 +252,9 @@ def main():
             r.stopping.set()
         return
     with ThreadingHTTPServer(("127.0.0.1", a.port), Handler) as http:
+        http.motion = install(a.motion_console) if a.motion_console else None
+        if http.motion is not None:
+            r.reproduction = http.motion
         r.restore()
         r.resume()
 
@@ -244,6 +273,9 @@ def main():
             with r.mutex:
                 if r.db:
                     r.finish("服务退出，自动保存")
+            if http.motion and http.motion.thread:
+                http.motion.cancelled.set()
+                http.motion.thread.join()
             r.worker.shutdown(wait=True)
             if r.running:
                 time.sleep(0.8)

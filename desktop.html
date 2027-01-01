@@ -35,7 +35,7 @@ const $=id=>document.getElementById(id),label={front_camera:'正面相机',left_
 let d=null,busy=false,seq=0,note='',until=0
 $('task').value=localStorage.getItem('desktop_task')||''
 function render(){
- const a=!!d?.active,waiting=busy||!d,defects=d?.issues||[],fails=Object.keys(d?.exportErrors||{}).length
+ const a=!!d?.active,waiting=busy||!d||d.physical,defects=d?.issues||[],fails=Object.keys(d?.exportErrors||{}).length
  $('record').disabled=waiting||a||!!defects.length||d.exporting>=4||!$('task').value.trim()
  $('save').disabled=$('discard').disabled=waiting||!a
  $('reset').disabled=waiting||a||!d.batch||!!d.exporting
@@ -44,10 +44,10 @@ function render(){
  $('replay').hidden=waiting||a
  $('task').disabled=a||busy
  if(a)$('task').value=d.task
- $('status').textContent=!d?'未连接':a?'录制中':defects.length?'等待数据':'在线'
+ $('status').textContent=!d?'未连接':d.physical?'复现或预检中':a?'录制中':defects.length?'等待数据':'在线'
  $('status').className='pill'+(!d||defects.length?' warn':'')
  $('panel').className=a?'dark recording':'dark'
- $('phase').textContent=!d?'状态未知':a?'● 正在录制':defects.length?'等待数据流就绪':d.exporting?'后台转换 '+d.exporting+' 条':'准备就绪'
+ $('phase').textContent=!d?'状态未知':d.physical?'复现或预检中，录制已锁定':a?'● 正在录制':defects.length?'等待数据流就绪':d.exporting?'后台转换 '+d.exporting+' 条':'准备就绪'
  $('count').textContent='本批已保存 '+(d?.count??'—')+' 条'
  const s=Math.floor((d?.seconds||0)*10)
  $('clock').textContent=String(Math.floor(s/600)).padStart(2,'0')+':'+String(Math.floor(s/10)%60).padStart(2,'0')+'.'+s%10

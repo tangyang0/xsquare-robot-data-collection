@@ -680,7 +680,9 @@ def request(body):
             if cmd == "physical_start" and response.get("active"):
                 control_lease.release()
             return response
-        if reproduction.active and cmd != "status":
+        if (
+            reproduction.active or getattr(reproduction, "checking", False)
+        ) and cmd != "status":
             raise ValueError("真机复现任务未结束")
         if cmd not in ("status", "retry"):
             reproduction.ticket = ""
@@ -721,7 +723,7 @@ def request(body):
             )
             if control_lease.mode
             else 0,
-            physical=reproduction.active,
+            physical=reproduction.active or getattr(reproduction, "checking", False),
             batch=batch,
             exporting=len(pending),
             exportErrors=failures.copy(),

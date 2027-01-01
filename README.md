@@ -6,10 +6,10 @@ Record and review multi-camera demonstrations on Quanta X1 Pro and desktop dual-
 
 | 机型 | 启动方式 | 采集与回放 | 控制边界 |
 |---|---|---|---|
-| [桌面双臂](docs/desktop.md) | `python3 desktop.py --config desktop.local.json` | 三路相机、左右臂、夹爪，支持配置主臂和末端位姿 | 只订阅传感器。独立控制台负责动作 |
+| [桌面双臂](docs/desktop.md) | `python3 desktop.py --config desktop.local.json` | 三路相机、左右臂、夹爪，支持配置主臂和末端位姿 | 默认只读。使用 `--motion-console` 启用双臂及夹爪轨迹复现 |
 | [Quanta X1 Pro](docs/wheeled.md) | 机载端 `python3 robot.py`，主臂机 `python3 leader.py` | 22 路数据、姿态监测、视频和主从臂曲线 | 包含实机控制，需独立验证硬件及工位 |
 
-**验证范围**　桌面适配使用模拟数据和真实 FFmpeg 完成离线验证，尚未在桌面硬件上验收。轮式版已有真机采集记录。实机轨迹复现仅完成离线模拟，未验证现场安全。不要将软件停止当作实体急停。
+**验证范围**　桌面适配使用模拟数据、模拟执行器和真实 FFmpeg 完成离线验证，尚未在桌面硬件上验收。轮式版已有真机采集记录。实机轨迹复现仅完成离线模拟，未验证现场安全。不要将软件停止当作实体急停。
 
 ## 先跑离线测试
 

@@ -171,6 +171,10 @@ def fixture(output):
     robot.request(dict(cmd="save", episode=packet["episode"]))
     robot.worker.shutdown(wait=True)
     assert not robot.failures, robot.failures
+    saved = robot.final / "episode.json"
+    export_episode.atomic_json(
+        saved, dict(json.loads(saved.read_text()), synthetic=True)
+    )
     robot.restore()
     assert robot.result["state"] == "saved"
     assert (

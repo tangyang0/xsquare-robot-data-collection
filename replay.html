@@ -41,7 +41,7 @@ dialog::backdrop{background:#081f2c99}
 <ul id="report"></ul>
 <p class="hint">执行时双臂和夹爪会真实运动，不自动回零。先对齐起点并核对工位和整条路径，视频倍速不影响实机。未做碰撞仿真，网页停止不能替代实体急停。</p>
 <p id="permission" hidden>请先核对设备、起点、路径和急停。按住 1.5 秒后实机可能运动，松开停止。</p>
-<p class="hint">接管会直接停用当前任务并请求 SDK 模式，可能回位。请先清空工作区。</p><div class="row"><button id="takeReplay" type="button" disabled>接管控制</button><small id="ownerLabel"></small></div>
+<p class="hint" id="transferNote">接管会直接停用当前任务并请求 SDK 模式，可能回位。请先清空工作区。</p><div class="row"><button id="takeReplay" type="button" disabled>接管控制</button><small id="ownerLabel"></small></div>
 <div id="live" role="alert"></div>
 <div class="row spread"><button id="hold" type="button" disabled>按住执行 · 松开停止</button><button type="button" id="halt" hidden>请求停止</button><button id="again" type="button">重新预检</button><button id="finishCheck" type="button" autofocus>返回视频</button></div>
 </dialog>
@@ -57,7 +57,7 @@ let checkVersion=0
 let takeoverBusy=false,lastTele=null;const replayPage=crypto.randomUUID()
 let ticket='',held=false,lease=0,requestId=0
 async function motionRequest(action,key=ticket){
- const r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Key':'__TOKEN__'},body:JSON.stringify({cmd:'physical_'+action,id:$('choose').value,ticket:key,confirmed:action==='start'&&held&&modal.open&&!!key}),keepalive:action==='stop',signal:AbortSignal.timeout(action==='check'?15000:1500)})
+ const r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Key':'__TOKEN__'},body:JSON.stringify({cmd:'physical_'+action,id:$('choose').value,ticket:key,confirmed:action==='start'&&held&&modal.open&&!!key}),keepalive:action==='stop',signal:AbortSignal.timeout(action==='check'?(data?.profile==='desktop'?95000:15000):1500)})
  if(!r.ok)throw Error('请求未确认，请检查设备状态。')
  const d=await r.json();if(d.error)throw Error(d.error);return d
 }
@@ -101,14 +101,14 @@ async function checkMotion(){
  $('takeReplay').disabled=true;lastTele=null;$('ownerLabel').textContent='正在读取任务…'
  const id=$('choose').value,version=++checkVersion
  idle('');$('runState').textContent='仅预检';$('again').disabled=true
- $('checkTitle').textContent='正在检查轨迹和实机起点…';$('report').replaceChildren()
+ $('checkTitle').textContent=data.profile==='desktop'?'正在核对实机起点、双臂轨迹和 MoveIt 工位…':'正在检查轨迹和实机起点…';$('report').replaceChildren()
  const line=txt=>{const li=document.createElement('li');li.textContent=txt;$('report').append(li)}
  try{
    const d=await motionRequest('check')
    if(version!==checkVersion||!modal.open||id!==$('choose').value)return
    lastTele=d.tele
    const t=lastTele||{},c=t.code||[],name=({0:'空闲',3:'数采遥操作',4:'推理',5:'SDK'})[c[0]]
-   $('ownerLabel').textContent='当前任务 · '+(name||'未知')
+   $('ownerLabel').textContent=data.profile==='desktop'?'桌面双臂 · 不抢占其他控制会话':'当前任务 · '+(name||'未知')
    $('takeReplay').disabled=!(t.bound&&t.powerOK&&(t.idle||t.active||([4,5].includes(c[0])&&c[1]===3&&!c[2])))
    const advisory=new Set(d.advisories||[])
    const reasons=[...new Set([...(d.reasons||[]),...data.warnings.filter(x=>!advisory.has(x))])]
@@ -204,11 +204,14 @@ async function load(){
  try{
  const base='/review/'+$('choose').value+'/',d=await req(base+'data')
  if(id!==gen)return
- data=d;document.querySelector('.key').hidden=d.leader===false;labels[0]=d.profile==='desktop'?'正面':'头部';$('slider').max=d.timeline.length-1;$('content').hidden=false;$('error').textContent=''
+ data=d
+ $('takeReplay').hidden=d.profile==='desktop'
+ if(d.profile==='desktop')$('transferNote').textContent='请先释放其他控制台。按住后将重新检查路径并申请独占控制。松开会请求停止，运动中断可能触发急停。'
+ document.querySelector('.key').hidden=d.leader===false;labels[0]=d.profile==='desktop'?'正面':'头部';$('slider').max=d.timeline.length-1;$('content').hidden=false;$('error').textContent=''
  $('warn').textContent=d.warnings.length?'请复核　'+d.warnings.join(' · '):''
  $('summary').textContent='采样质量 · '+d.streams.length+' 路数据'
  $('stats').replaceChildren();for(const s of d.streams){let row=$('stats').insertRow();s.forEach(v=>cell(row,v))}
- $('motion').textContent=d.motion||'请在独立的离线验证工具中检查从臂轨迹。'
+ $('motion').textContent=d.profile==='desktop'?($('physical').disabled?'只读模式。启动桌面服务时配置 --motion-console 可启用实机复现。':'选择「真机复现」执行独占检查、起点检查与桌面工位路径预检。'):d.motion||'请在独立的离线验证工具中检查从臂轨迹。'
  d.cameras.forEach((c,i)=>{
  let box=document.createElement('div');box.innerHTML='<b>'+labels[i]+'<span></span></b><div class="frame"><video muted playsinline preload="auto"></video><em>无可用画面</em></div>';$('cams').append(box)
  const v=box.querySelector('video'),label=box.querySelector('span'),mask=box.querySelector('em'),order=c.times.map((t,n)=>n).sort((a,b)=>c.times[a]-c.times[b])
