@@ -8,7 +8,7 @@ from xsquare_data.recording import recorder as r
 from xsquare_data.playback import replay
 from xsquare_data.playback.replay_limits import BROWSER_MS_JSON, CONFIG_PATH, LIMITS
 from xsquare_data.desktop.teach import change, TeachClient
-from xsquare_data.desktop.datasets import DatasetJobs
+from xsquare_data.tools.dataset_jobs import DatasetJobs
 from xsquare_data.desktop.motion import ACTIONS, DesktopSession
 from xsquare_data.recording.runstream import launch
 

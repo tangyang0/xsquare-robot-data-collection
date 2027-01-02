@@ -95,12 +95,9 @@ class Wheeled(NamedTuple):
     start_joint_ms: int
     history_reset_ms: int
     history_window_ms: int
-    frame_budget_pct: int
-    send_phase_pct: int
     relay_check_ms: int
     relay_request_ms: int
     leader_age_ms: int
-    send_tolerance_ms: int
     worker_heartbeat_ms: int
     control_lease_ms: int
     read_gripper_ms: int
@@ -146,6 +143,10 @@ def load_limits(path=CONFIG_PATH):
             if values is None:
                 raise ValueError(f"{name} must be an object")
             values.pop("_说明", None)
+            if name == "wheeled":
+                # Older device-local files still contain the retired write phase.
+                for field in ("send_phase_pct", "frame_budget_pct", "send_tolerance_ms"):
+                    values.pop(field, None)
             group = section(**values)
             for field, kind in section.__annotations__.items():
                 value = getattr(group, field)
@@ -153,9 +154,6 @@ def load_limits(path=CONFIG_PATH):
                         or value <= 0 or (kind is int and type(value) is not int)):
                     raise ValueError(f"{name}.{field} must be a positive finite {kind.__name__}")
             groups[name] = group
-        wheel = groups["wheeled"]
-        if not wheel.send_phase_pct < wheel.frame_budget_pct <= 100:
-            raise ValueError("expected send_phase_pct < frame_budget_pct <= 100")
         return ReplayLimits(**groups)
     except (OSError, TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f"{path}: {exc}") from exc

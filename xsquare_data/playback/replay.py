@@ -286,7 +286,7 @@ def data(folder):
         "cameras": cameras,
         "timeline": timeline,
         "signals": signals,
-        "end_pose": bool(desktop and aligned and all(
+        "end_pose": bool(aligned and all(
             side + "_arm_pose" in m["files"] for side in ("left", "right"))),
         "profile": m.get("profile", "wheeled"),
         "leader": "master_left_arm" in m["files"],

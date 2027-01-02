@@ -67,3 +67,35 @@ class WebTests(unittest.TestCase):
                 time.sleep(.05)
             self.assertIn("sample switch", post("report")["html"])
             self.assertIn("pick cube", post("report")["html"])
+
+    def test_wheeled_dataset_api(self):
+        from xsquare_data.recording import recorder
+        case = test_dataset.DatasetTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.record("2027-01-02", profile="wheeled")
+        with ThreadingHTTPServer(("127.0.0.1", 0), recorder.API) as http, patch.object(
+            recorder, "key", "offline", create=True
+        ):
+            http.datasets = DatasetJobs(case.root, case.output, profile="wheeled")
+            thread = threading.Thread(target=http.serve_forever, daemon=True)
+            thread.start()
+            try:
+                def post(cmd, **kwargs):
+                    url = f"http://127.0.0.1:{http.server_port}/dataset-api"
+                    req = urllib.request.Request(url, json.dumps(dict(cmd=cmd, **kwargs)).encode(),
+                                                 {"Authorization": "offline"})
+                    with urllib.request.urlopen(req) as response:
+                        return json.load(response)
+                episode = post("list")["items"][0]
+                self.assertEqual(post("stats",episodes=[episode["id"]])["count"], 1)
+                for _ in range(100):
+                    result = post("status")
+                    if result["state"] != "running":
+                        break
+                    time.sleep(.05)
+                self.assertEqual(result["state"], "done", result)
+                self.assertIn("sample switch",post("report")["html"])
+            finally:
+                http.shutdown()
+                thread.join()

@@ -82,9 +82,8 @@ class GridTests(unittest.TestCase):
 
     def test_reject_before_claim(self):
         for plan in (
-            trajectory([0, 0.002]),
-            trajectory([0, 0.001, 0.003]),
-            trajectory([0, 0.02]),
+            trajectory([0, LIMITS.trajectory.adjacent_target_rad + .001]),
+            trajectory([0, 1.1]),
             trajectory([float("nan"), 0]),
             trajectory([-0.1, -0.1]),
             replace(self.plan, blocked=("stop",)),
@@ -129,7 +128,7 @@ class GridTests(unittest.TestCase):
         self.assertTrue(self.c.cancelled)
 
     def test_deadline_during_frame(self):
-        self.delay = 8_000_000
+        self.delay = 18_000_000
         with self.assertRaisesRegex(ValueError, "超时"):
             self.play()
         self.assertEqual(len(self.sent), 2)
@@ -150,10 +149,61 @@ class GridTests(unittest.TestCase):
 
             def joints(side, original=original, count=count, error=error):
                 q = original(side)
-                return [x + error for x in q] if len(self.sent) == count else q
+                return [x - error for x in q] if len(self.sent) == count else q
 
             self.c.joints = joints
             with self.assertRaises(ValueError):
                 self.play()
             self.assertEqual(len(self.sent), count)
             self.assertEqual(self.c.cancelled, bool(count))
+
+
+class SharedSourceTests(unittest.TestCase):
+    def test_same_adjacent_limit_for_every_axis(self):
+        hw = FakeConsole().hardware
+        limit = LIMITS.trajectory.adjacent_target_rad
+        for axis in range(14):
+            for extra in (0., .001):
+                point = [0.] * 14
+                point[axis] = limit + extra
+                plan = Plan(((0.,)*14, tuple(point)), {"hz":30}, (), (0,33333333))
+                if extra:
+                    with self.assertRaisesRegex(ValueError, "相邻目标变化"):
+                        validate_grid(plan, hw)
+                else:
+                    validate_grid(plan, hw)
+
+    def test_native_home_then_pose_and_grippers(self):
+        from types import SimpleNamespace
+        c = WorkerConsole()
+        c.sdk = SimpleNamespace(methods={side+"ArmController/SetEndPose": True
+                                         for side in ("Left","Right")})
+        events = []
+        c.home_dual_arms = lambda: c.start_job("home", lambda _: events.append("home"))
+        c.mode = 1
+
+        def switch(mode, check):
+            check()
+            events.append(mode)
+            c.mode = mode
+
+        c.set_manipulator_mode = switch
+        c.require_mode = lambda mode: self.assertEqual(mode, c.mode)
+        rpc = c.rpc
+
+        def record(name, body, timeout):
+            if name.endswith("SetEndPose"):
+                events.append((name, body["position"]["x"], body["orientation"]["w"]))
+            else:
+                return rpc(name, body, timeout)
+
+        c.rpc = record
+        pair = ((.01,0,0,0,0,0,1), (.02,0,0,0,0,0,1))
+        plan = replace(trajectory([0,0]), report={"hz":30}, poses=(pair,pair))
+        execute(c, plan, lambda: True, home=True)
+        self.assertEqual(events, ["home",0] + [
+            ("LeftArmController/SetEndPose",.01,1), ("RightArmController/SetEndPose",.02,1)]*2)
+        self.assertEqual(c.log, ["LeftGripperController/SetPosition","RightGripperController/SetPosition"]*2)
+        self.assertTrue(c.released)
+        with self.assertRaisesRegex(ValueError,"末端轨迹已变化"):
+            verify_expected(plan, dict(points=list(map(list, plan.points)),offsets_ns=list(plan.offsets_ns)))

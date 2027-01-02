@@ -17,10 +17,10 @@
     "gripper_speed_rad_s": 0.45,
     "gripper_accel_rad_s2": 1.5,
     "_说明": {
-      "joint_speed_rad_s": "轮式复现及桌面回起点时的关节规划速度上限（rad/s）。",
-      "joint_accel_rad_s2": "轮式复现及桌面回起点时的关节规划加速度上限（rad/s²）。",
-      "gripper_speed_rad_s": "轮式复现及桌面回起点时的夹爪规划速度上限（rad/s）。",
-      "gripper_accel_rad_s2": "轮式复现及桌面回起点时的夹爪规划加速度上限（rad/s²）。"
+      "joint_speed_rad_s": "旧版固定周期复现及桌面回起点时的关节规划速度上限（rad/s）。",
+      "joint_accel_rad_s2": "旧版固定周期复现及桌面回起点时的关节规划加速度上限（rad/s²）。",
+      "gripper_speed_rad_s": "旧版固定周期复现及桌面回起点时的夹爪规划速度上限（rad/s）。",
+      "gripper_accel_rad_s2": "旧版固定周期复现及桌面回起点时的夹爪规划加速度上限（rad/s²）。"
     }
   },
   "trajectory": {
@@ -36,7 +36,7 @@
     "_说明": {
       "joint_extrema_rad": "关节轨迹拟合前后，最大值和最小值各自允许的偏差（rad）。",
       "gripper_extrema_rad": "夹爪轨迹拟合前后，最大值和最小值各自允许的偏差（rad）。",
-      "adjacent_target_rad": "桌面原始时间戳复现前，连续两帧同一关节或夹爪的目标角度差上限（rad）。独立于实测跟踪误差。",
+      "adjacent_target_rad": "两机型原始时间戳复现前，连续两帧同一关节或夹爪的目标角度差上限（rad）。独立于实测跟踪误差。",
       "max_gap_ms": "相邻反馈允许的最大间隔（毫秒）。同时用于导出对齐、旧数据回放和复现。导出时相机最近帧匹配容差为此值的一半。",
       "edge_gap_ms": "从臂记录首尾与录制时间边界允许的偏差（毫秒）。",
       "camera_overrun_ms": "主相机记录时间跨度超出录制时长的容差（毫秒）。",
@@ -136,7 +136,7 @@
   "browser_ms": {
     "heartbeat_interval": 90,
     "desktop_check": 95000,
-    "wheeled_check": 15000,
+    "wheeled_check": 95000,
     "request": 1500,
     "_说明": {
       "heartbeat_interval": "浏览器续发复现心跳的间隔（毫秒），与服务端 web_heartbeat 超时配合。",
@@ -146,7 +146,6 @@
     }
   },
   "wheeled": {
-    "send_tolerance_ms": 2,
     "worker_heartbeat_ms": 250,
     "control_lease_ms": 5000,
     "read_gripper_ms": 50,
@@ -167,13 +166,10 @@
     "start_joint_ms": 1000,
     "history_reset_ms": 120,
     "history_window_ms": 360,
-    "frame_budget_pct": 80,
-    "send_phase_pct": 40,
-    "relay_check_ms": 10000,
+    "relay_check_ms": 95000,
     "relay_request_ms": 1000,
     "leader_age_ms": 1500,
     "_说明": {
-      "send_tolerance_ms": "轮式指令相对计划发送时刻允许的迟到时间（毫秒）。",
       "worker_heartbeat_ms": "轮式复现工作进程等待上游心跳的超时（毫秒）。",
       "control_lease_ms": "控制权自上次续期起的有效时间（毫秒）。",
       "read_gripper_ms": "读取夹爪位置的请求超时（毫秒）。",
@@ -194,8 +190,6 @@
       "start_joint_ms": "轮式接管前读取关节位置的等待时间（毫秒）。",
       "history_reset_ms": "两次姿态反馈间隔超过此时间后清空稳定性历史（毫秒）。",
       "history_window_ms": "姿态稳定性历史保留时长（毫秒）。",
-      "frame_budget_pct": "每帧反馈和指令写入共用的时间预算，占整帧周期的百分比。",
-      "send_phase_pct": "开始下发指令的时刻，占整帧周期的百分比。",
       "relay_check_ms": "主臂机转发复现预检的请求超时（毫秒）。",
       "relay_request_ms": "主臂机转发其余复现请求的超时（毫秒）。",
       "leader_age_ms": "主臂状态反馈有效期（毫秒）。"

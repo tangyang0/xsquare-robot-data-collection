@@ -1,7 +1,7 @@
 import time
 
 
-def cycle(task, current, robot, send, stage, connected):
+def cycle(task, current, robot, send, stage, connected, *, record=True):
     if not task.strip() or len(task) > 160:
         raise ValueError("请填写任务")
 
@@ -93,6 +93,8 @@ def cycle(task, current, robot, send, stage, connected):
     s = safe()
     if not (s["active"] and s["mode"] == 2 and s["masterReady"] and s["zero"]):
         raise ValueError("主臂状态改变，未录制")
+    if not record:
+        return data
     recorded = robot("record", task)
     if recorded.get("error"):
         raise ValueError(recorded["error"])

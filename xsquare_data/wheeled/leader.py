@@ -63,13 +63,14 @@ def current():
     return s if time.monotonic() - t < LIMITS.wheeled.leader_age_ms / 1000 else {}
 
 
-def robot(cmd, task="", *, attempt=""):
+def robot(cmd, task="", *, attempt="", **fields):
     req = urllib.request.Request(
         base_url + "/api",
         data=json.dumps(
             dict(
                 cmd=cmd,
                 attempt=attempt,
+                **fields,
                 task=task,
                 episode=task
                 if cmd in ("save", "interrupt", "discard", "exclude")
@@ -136,9 +137,15 @@ def inspect_recording(data):
     return data
 
 
+# Only the task that yielded teleoperation can resume it.
+resume_key = resume_task = ""
+handoff = None
+
+
 def physical(m):
+    global handoff, resume_key, resume_task
     cmd = m["cmd"]
-    permitted = ("physical_check", "physical_start", "physical_hold", "physical_stop")
+    permitted = ("physical_check", "physical_switch", "physical_start", "physical_hold", "physical_stop")
     if cmd not in permitted:
         raise ValueError("无效指令")
 
@@ -147,6 +154,8 @@ def physical(m):
             cmd=cmd,
             id=m.get("id", ""),
             ticket=m.get("ticket", ""),
+            mode=m.get("mode", "joint_pos"),
+            return_to_start=m.get("return_to_start") is True,
             confirmed=m.get("confirmed") is True,
         )
         req = urllib.request.Request(
@@ -154,45 +163,71 @@ def physical(m):
             data=json.dumps(obj).encode(),
             headers={"Authorization": key},
         )
-        timeout_ms = (LIMITS.wheeled.relay_check_ms if cmd == "physical_check"
+        timeout_ms = (max(LIMITS.browser_ms.desktop_check, LIMITS.wheeled.relay_check_ms) if cmd == "physical_check"
                       else LIMITS.wheeled.relay_request_ms)
         with opener.open(req, timeout=timeout_ms / 1000) as f:
             return json.load(f)
 
     if cmd == "physical_stop":
+        if handoff and handoff[0] == m.get("ticket"):
+            handoff = None
         return forward()
     if not gate.acquire(False):
         raise ValueError("采集任务正在操作")
     try:
 
         def ready(t):
-            return (
-                t.get("bound")
-                and t.get("powerOK")
-                and not t.get("other")
-                and t.get("plan") in (1, 3)
-                and t.get("code") == [5, 3, 0]
-                and not t.get("active")
-            )
+            return (t.get("bound") and t.get("powerOK") and not t.get("other")
+                    and t.get("plan") in (1, 3) and t.get("code")
+                    and not t["code"][2])
 
-        initial = ready(current())
-        if not initial and cmd != "physical_check":
-            raise ValueError("控制状态变化，禁止继续复现")
-        d = forward()
+        t = current()
+        if not ready(t):
+            raise ValueError("请确认主臂绑定、电源、急停和任务状态")
         if cmd == "physical_check":
-            d["tele"] = current()
-        if cmd == "physical_check" and not (initial and ready(d["tele"])):
-            d["ticket"] = ""
-            d.setdefault("reasons", []).append(
-                "需确认主臂绑定和硬件状态，退出遥操作并进入 SDK 关节控制模式"
-            )
-        return d
+            handoff = None
+            status = robot("status")
+            if status.get("active", True) or status.get("physical", True):
+                raise ValueError("录制或复现中")
+            task = status.get("capture_task")
+            switch = bool(task and t.get("active") and t.get("masterReady"))
+            if not (switch or t.get("idle") or t["code"] == [5, 3, 0]):
+                raise ValueError("设备正被其他任务占用")
+            result = forward()
+            latest = current()
+            if not ready(latest) or t["code"] != latest["code"]:
+                return dict(ticket="", reasons=["主从状态已变化，请重新复现"])
+            if result.get("ticket") and switch:
+                handoff = (result["ticket"], task, time.monotonic())
+                result["switch_teach"] = True
+            return result
+        if cmd == "physical_switch":
+            if (not handoff or m.get("ticket") != handoff[0] or m.get("confirmed") is not True
+                    or time.monotonic() - handoff[2] >= LIMITS.timeouts_ms.ticket / 1000):
+                raise ValueError("复现请求过期，请重新开始")
+            pending_switch = handoff
+            status = robot("status")
+            if (not handoff or handoff != pending_switch or status.get("active", True) or status.get("physical", True)
+                    or status.get("capture_task") != handoff[1] or not t.get("active")):
+                raise ValueError("采集状态已变化")
+            resume_task, resume_key = handoff[1], secrets.token_hex(16)
+            handoff = None
+            send("disable")
+            deadline = time.monotonic() + 25
+            while not current().get("idle"):
+                if time.monotonic() >= deadline:
+                    raise ValueError("未确认遥操作退出，未启动复现")
+                time.sleep(.1)
+            return dict(resume_key=resume_key)
+        if cmd == "physical_start" and not (t.get("idle") or t["code"] == [5, 3, 0]):
+            raise ValueError("未确认已退出遥操作")
+        return forward()
     finally:
         gate.release()
 
 
-def command(cmd, task, page=""):
-    global heartbeat, owner
+def command(cmd, task, page="", *, resume=""):
+    global heartbeat, owner, resume_key, resume_task, handoff
     if cmd == "cancel":
         if not owner or page != owner:
             raise ValueError("没有本页发起的准备流程")
@@ -205,11 +240,16 @@ def command(cmd, task, page=""):
     if not gate.acquire(False):
         raise ValueError("操作进行中")
     try:
-        if cmd in ("bind", "disable", "cycle", "end_task") and robot("status").get(
+        handoff = None
+        if resume:
+            if resume != resume_key or not resume_task or robot("status").get("capture_task") != resume_task:
+                raise ValueError("采集任务已变化，未恢复遥操作")
+            task = resume_task
+        if cmd in ("bind", "disable", "cycle", "home", "end_task") and robot("status").get(
             "physical", True
         ):
             raise ValueError("无法确认真机复现已停止")
-        if cmd == "cycle":
+        if cmd in ("cycle", "home"):
             if not page:
                 raise ValueError("请刷新网页后再开始")
             owner = page
@@ -244,7 +284,15 @@ def command(cmd, task, page=""):
                 return answer
 
             try:
-                return cycle(task, current, onboard, dispatch, setstage, connected)
+                if resume:
+                    deadline = time.monotonic() + 25
+                    while current().get("code") == [5, 3, 0] and time.monotonic() < deadline:
+                        if not connected():
+                            raise ValueError("页面已断开，未恢复示教")
+                        time.sleep(.1)
+                result = cycle(task, current, onboard, dispatch, setstage, connected, record=cmd == "cycle")
+                resume_key = resume_task = ""
+                return result
             finally:
                 if preparing:
                     try:
@@ -263,6 +311,7 @@ def command(cmd, task, page=""):
                     time.sleep(0.1)
             if not current().get("idle"):
                 raise ValueError("未确认遥操作已结束，请核对设备状态")
+            resume_key = resume_task = ""
             return robot("end_task", task)
         if cmd in ("bind", "disable"):
             if robot("status").get("active", True):
@@ -295,7 +344,11 @@ class UI(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.headers.get("Host") not in LOCAL_HOSTS:
             return self.send_error(403)
+        if self.path == "/datasets":
+            return self.reply((WEB / "datasets.html").read_bytes().replace(b"__TOKEN__", token.encode()), "text/html")
         if self.path == "/replay":
+            if stage_text or robot("status").get("active", True):
+                return self.send_error(409)
             self.send_response(200)
             self.send_header(
                 "Set-Cookie",
@@ -307,6 +360,7 @@ class UI(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(
                 (WEB / "replay.html").read_text(encoding="utf-8")
+                .replace('id="back"', f'id="back" data-owned="0" data-resume="{resume_key}"')
                 .replace("__REPLAY_BROWSER_MS__", BROWSER_MS_JSON)
                 .replace("__MAX_GAP_MS__", str(LIMITS.trajectory.max_gap_ms))
                 .replace("__TOKEN__", token).encode()
@@ -327,7 +381,7 @@ class UI(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if (
-            self.path != "/api"
+            self.path not in ("/api", "/dataset-api")
             or self.headers.get("Host") not in LOCAL_HOSTS
             or self.headers.get("Origin") != "http://" + self.headers["Host"]
             or self.headers.get("X-Key") != token
@@ -335,9 +389,28 @@ class UI(BaseHTTPRequestHandler):
             return self.send_error(403)
         m = {}
         try:
-            m = json.loads(
-                self.rfile.read(min(2048, int(self.headers["Content-Length"])))
-            )
+            n = int(self.headers["Content-Length"])
+            if not 0 < n <= (2**21 if self.path == "/dataset-api" else 2048):
+                return self.send_error(413)
+            raw = self.rfile.read(n)
+            if self.path == "/dataset-api":
+                req = urllib.request.Request(base_url + self.path, data=raw, headers={"Authorization": key})
+                with opener.open(req, timeout=30) as response:
+                    return self.reply(response.read(), "application/json")
+            m = json.loads(raw)
+            if m["cmd"] == "review_status":
+                status = command("status", "", m.get("page", ""))
+                info = dict(recording=status.get("active", True), resume_key=resume_key)
+                return self.reply(json.dumps(info).encode(), "application/json")
+            if m["cmd"] == "teach_return":
+                if not m.get("resume_key") or m.get("confirmed") is not True:
+                    raise ValueError("未确认恢复示教")
+                command("home", "", m.get("page", ""), resume=m["resume_key"])
+                return self.reply(json.dumps(dict(teaching=bool(current().get("active")))).encode(), "application/json")
+            if m["cmd"] == "set_raw":
+                data = robot("set_raw", enabled=m.get("enabled"))
+                data.update(tele=current(), stage=stage_text)
+                return self.reply(json.dumps(data).encode(), "application/json")
             if m["cmd"].startswith("physical_"):
                 data = physical(m)
                 return self.reply(json.dumps(data).encode(), "application/json")

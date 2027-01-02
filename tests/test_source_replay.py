@@ -168,12 +168,18 @@ class NativeTests(unittest.TestCase):
         validate_source(plan, model())
         native = model()
         native["left_arm_gripper"][2] = 0.9
-        with self.assertRaisesRegex(ValueError, "左夹爪"):
+        # Model dynamics are metadata. Source replay does not apply a
+        # position-difference speed or acceleration cap to recorded targets.
+        validate_source(plan, native)
+        native["left_arm_joint1"][3] = 0.01
+        validate_source(dm.plan_for(self.root, self.cfg), native)
+        native["left_arm_gripper"][1] = 0.4
+        with self.assertRaisesRegex(ValueError, "原厂位置范围"):
             validate_source(plan, native)
         native = model()
-        native["left_arm_joint1"][3] = 0.01
-        with self.assertRaisesRegex(ValueError, "加速度"):
-            validate_source(dm.plan_for(self.root, self.cfg), native)
+        native["left_arm_joint1"][3] = 0
+        with self.assertRaisesRegex(ValueError, "原厂模型参数无效"):
+            validate_source(plan, native)
 
     def test_source_preserves_arm_and_jaw_targets_without_redistribution(self):
         stamps = (0, 33333333, 66666667, 100000000)

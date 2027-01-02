@@ -22,14 +22,14 @@ section,article{background:white;border:1px solid #dfe7ea;padding:20px 25px;bord
 #count{color:#dcf6f0}.dark .row{flex-wrap:wrap;row-gap:3px}
 </style>
 <main>
-<header><div class="flex"><span class="brand">Q</span><h1>Quanta X1 Pro · 示教采集</h1></div><a href="/replay" id="replay" hidden>▶　数据回放</a><span id="link" class="pill warn">连接中</span></header>
+<header><div class="flex"><span class="brand">Q</span><h1>Quanta X1 Pro · 示教采集</h1></div><a href="/datasets#stats" target="_blank" rel="noopener">质量分析</a><a href="/datasets#export" target="_blank" rel="noopener">LeRobot 导出</a><a href="/replay" id="replay">▶　数据回放</a><span id="link" class="pill warn">连接中</span></header>
 <section><div id="tele"><b id="mode">读取主从状态</b><small>Quanta X1 Pro　·　末端位姿模式</small><small id="gravity"></small></div><button id="bind" disabled>绑定机器人</button></section>
 <div class="actionWarning">回零并录制会让主从臂和夹爪运动，重新开启遥操作和双侧重力补偿。请清空工作区并准备急停。</div>
 <div id="note" role="alert"></div>
 <div class="grid">
 <article class="dark" id="panel"><label for="task">采集任务名称</label><input id="task" maxlength="160" autocomplete="off" placeholder="输入采集任务名称">
-<div class="actions taskActions"><button id="startTask" disabled>开始采集任务</button><button id="toggle" disabled>结束任务 · 退出遥操作</button></div>
-<div class="taskHint">开始任务不会让机器人运动。每条录制前都会回零，保存或放弃后，点击「回零并录制」开始下一条。</div>
+<div class="actions taskActions"><button id="startTask" disabled>开始采集任务</button><button id="home" title="主从回零并开启跟随，不录制" disabled>回零</button><button id="toggle" disabled>结束任务 · 退出遥操作</button></div>
+<label><input type="checkbox" id="raw" style="width:auto;margin:10px 6px 0 0" disabled>保留原始高频数据和图像</label><div class="taskHint">单独回零会开启跟随，不录制。开始任务不会让机器人运动。每条录制前都会回零，保存或放弃后，点击「回零并录制」开始下一条。</div>
 <div class="row"><small id="phase">等待设备</small><small id="count">当天本任务已保存 0 条</small></div><div id="takeTime"><div id="clock">00:00.0</div><span id="takeNo" aria-live="polite"></span></div>
 <div id="recordHint" role="status" style="margin:0 0 12px;color:#ffdfae"></div>
 <div class="actions"><button id="record" disabled>回零并录制</button><button id="save" disabled>停止并保存</button><button id="discard" disabled aria-describedby="discardHint">放弃本条</button></div>
@@ -86,7 +86,13 @@ function render(){
  const {why,drift}=canRecord(d),ready=!why
  $('recordHint').textContent=a||d.stage?'':why||(drift.length?'姿态已变化。点击将按当前姿态新建批次，再回零并录制，原数据保留。':'')
  $('record').title=why||(drift.length?'采用新基准并启动示教':'回零并录制')
- $('replay').hidden=!!d.physical||!ok||a||busy||!!d.stage
+ $('raw').disabled=locked
+ $('raw').checked=!!d.keep_raw_data
+ $('home').disabled=locked||!ready||!!drift.length
+ const blocked=!!d.physical||!ok||a||busy||!!d.stage
+ $('replay').href=blocked?'#':'/replay'
+ $('replay').onclick=()=>!blocked
+ $('replay').style.opacity=blocked?0.5:1
  $('link').textContent=ok?'●  机载服务在线':'连接中断 · 请核实录制状态'
  $('link').className=ok?'pill':'pill warn'
  const sdk=t.code?.[0]===5
@@ -147,7 +153,7 @@ async function call(cmd='status'){
  let id=cmd=='status'?seq:++seq
  if(cmd!='status'){busy=true;render()}
  try{
- const res=await fetch('/api',{method:'POST',headers:{'X-Key':'__TOKEN__','Content-Type':'application/json'},body:JSON.stringify({page,cmd,episode:cmd==='exclude'?state?.last?.id:state?.episode,task:$('task').value.trim()}),signal:AbortSignal.timeout(cmd==='cycle'?150000:cmd==='end_task'?45000:14000)})
+ const res=await fetch('/api',{method:'POST',headers:{'X-Key':'__TOKEN__','Content-Type':'application/json'},body:JSON.stringify({page,cmd,...(cmd==="set_raw"?{enabled:rawChoice}:{}),episode:cmd==='exclude'?state?.last?.id:state?.episode,task:$('task').value.trim()}),signal:AbortSignal.timeout(['home','cycle'].includes(cmd)?150000:cmd==='end_task'?45000:14000)})
  if(id!==seq)return
  if(res.status===403){if(cmd==='status'&&!busy){location.reload();return}throw Error('服务已重启，请刷新页面')}
  const data=await res.json();if(id!==seq)return
@@ -158,6 +164,9 @@ async function call(cmd='status'){
  }catch(e){if(id===seq){notice=e.message;expires=Date.now()+5000;state=null}}
  finally{if(id===seq){if(cmd!='status'){busy=false;seq++}render()}}
 }
+let rawChoice=false
+$('raw').onchange=()=>{rawChoice=$('raw').checked;return call('set_raw')}
+$('home').onclick=()=>call('home')
 $('task').oninput=()=>{localStorage.setItem('task',$('task').value);render()}
 $('record').onclick=async()=>{
  if(busy||starting||!state)return

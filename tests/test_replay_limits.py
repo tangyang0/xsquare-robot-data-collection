@@ -90,7 +90,7 @@ from xsquare_data.wheeled import grid
 web = app.render_page('/replay').split('const replayTimes=')[1].splitlines()[0]
 print(json.dumps([motion.TRACKING_RAD, source_replay.TRACKING_RAD, grid.TRACKING_RAD,
                   LIMITS.trajectory.adjacent_target_rad,
-                  motion.VEL[-1], grid.ACC[0], json.loads(web)]))
+                  motion.VEL[-1], motion.ACC[0], json.loads(web)]))
 """
         for moving, adjacent in [(0.06, 0.08), (0.1, 0.08), (0.1, 0.12)]:
             with self.subTest(moving=moving):

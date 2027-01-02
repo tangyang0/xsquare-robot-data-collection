@@ -13,7 +13,7 @@ from xsquare_data.wheeled.grid import validate_plan
 from xsquare_data.wheeled.quanta_motion_adapter import submit
 
 
-def execute(c, plan, permit):
+def execute(c, plan, permit, *, home=False):
     require(not plan.blocked and permit(), "未获现场授权")
     require(
         c.hardware.get("motion_enabled") and c.hardware.get("physical_setup_confirmed"),
@@ -25,9 +25,48 @@ def execute(c, plan, permit):
         health = json.loads(health["json"])
     require(
         health["safety"]["emergency_stop_active"] is False
-        and health["execution"]["operation_mode"] == "sdk",
+        and (health["execution"]["operation_mode"] == "sdk" or home and health["execution"]["operation_mode"] == "idle"),
         "需已进入 SDK 模式且急停正常",
     )
+    if not home:
+        check_start(c, plan)
+    if plan.poses:
+        require(all(side.title()+"ArmController/SetEndPose" in c.sdk.methods for side in SIDES),
+                "原厂 SDK 未提供双臂末端接口")
+    require(permit(), "操作确认已失效")
+    token = c.claim()
+    try:
+        def check():
+            require(permit(), "操作确认已失效")
+            c.require(token)
+
+        check()
+        if home:
+            c.home_dual_arms()
+            wait_job(c, token, permit)
+            check()
+            check_start(c, plan)
+        if plan.poses:
+            c.set_manipulator_mode(0, check=check)
+            check()
+        submit(c, token, plan, permit)
+        wait_job(c, token, permit)
+    finally:
+        c.release()
+
+
+def wait_job(c, token, permit):
+    job = c.job
+    while job["thread"].is_alive():
+        if not permit():
+            job["stop"].set()
+        else:
+            c.keepalive(token)
+        job["thread"].join(0.04)
+    require(job["state"] == "succeeded", job.get("error") or "任务中断")
+
+
+def check_start(c, plan):
     c.require_arm_ready(1, SIDES)
     for i, side in enumerate(SIDES):
         c.require_motion_controller((side + "_gripper_controller",), side)
@@ -42,22 +81,6 @@ def execute(c, plan, permit):
             ),
             "起始反馈不符，禁止运动",
         )
-    require(permit(), "操作确认已失效")
-    token = c.claim()
-    try:
-        c.require(token)
-        require(permit(), "操作确认已失效")
-        submit(c, token, plan, permit)
-        job = c.job
-        while job["thread"].is_alive():
-            if not permit():
-                job["stop"].set()
-            else:
-                c.keepalive(token)
-            job["thread"].join(0.04)
-        require(job["state"] == "succeeded", job.get("error") or "任务中断")
-    finally:
-        c.release()
 
 
 def verify_expected(plan, expected):
@@ -67,6 +90,8 @@ def verify_expected(plan, expected):
             and expected.get("offsets_ns") == list(plan.offsets_ns),
             "轨迹时间轴已变化",
         )
+        require([list(map(list, pair)) for pair in plan.poses] == expected.get("poses", []),
+                "末端轨迹已变化")
         expected = expected.get("points")
     require(
         not plan.blocked and [list(q) for q in plan.points] == expected,
@@ -99,12 +124,15 @@ def main():
     folder = Path(sys.argv[1])
     hw = json.loads((ROOT / "config/wheeled.json").read_text())
     plan = plan_episode(folder, hw)
+    if isinstance(expected, dict) and "poses" in expected:
+        from xsquare_data.playback.poses import attach_poses
+        plan = attach_poses(folder, plan, "wheeled")
     verify_expected(plan, expected)
     require(permit(), "现场授权已变化")
     c = WheeledController()
     try:
         require(c.hardware == hw, "轮式设备配置已改变")
-        execute(c, plan, permit)
+        execute(c, plan, permit, home="--home" in sys.argv[2:])
     finally:
         c.close()
 

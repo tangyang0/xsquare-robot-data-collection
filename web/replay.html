@@ -53,6 +53,7 @@ const replayButton=$('physical')
 const replayTimes=__REPLAY_BROWSER_MS__
 let ticket='',replaying=false,lease=0,requestId=0
 const back=$('back'), capture=back.dataset||{}
+const reviewPage=globalThis.crypto?.randomUUID?.()||String(Math.random())
 let resumeKey=capture.resume||'',returning=false
 function returnLabel(){
  back.textContent=resumeKey?'← 返回采集 · 回零并恢复遥操作':'← 返回采集'
@@ -72,7 +73,7 @@ back.onclick=async e=>{
  $('captureInfo').textContent='主从臂将回零并恢复跟随，请看护急停。'
  try{
   const response=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Key':'__TOKEN__'},
-   body:JSON.stringify({cmd:'teach_return',resume_key:resumeKey,confirmed:true}),signal:AbortSignal.timeout(140000)})
+   body:JSON.stringify({cmd:'teach_return',page:reviewPage,resume_key:resumeKey,confirmed:true}),signal:AbortSignal.timeout(140000)})
   const state=await response.json()
   if(!response.ok||state.error||!state.teaching)throw Error(state.error||'未确认遥操作已恢复')
   location.assign('/')
@@ -82,11 +83,11 @@ back.onclick=async e=>{
  }
 }
 function defaultReplayMode(record){
- return record.profile==='desktop'&&record.end_pose?'end_pose':'joint_pos'
+ return record.end_pose?'end_pose':'joint_pos'
 }
 async function motionRequest(action,key=ticket){
- const checkTimeout=data?.profile==='desktop'?replayTimes.desktop_check:replayTimes.wheeled_check
- const r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Key':'__TOKEN__'},body:JSON.stringify({cmd:'physical_'+action,...(data?.profile==='desktop'?{mode:$('replayMode').value||defaultReplayMode(data)}:{}),...(action==='check'&&capture.owned==='1'?{switch_teach:true}:{}),id:$('choose').value,ticket:key,return_to_start:data?.profile==='desktop',confirmed:action==='start'&&replaying&&!!key}),keepalive:action==='stop',priority:'high',signal:AbortSignal.timeout(action==='check'?checkTimeout:replayTimes.request)})
+ const checkTimeout=Math.max(replayTimes.desktop_check,replayTimes.wheeled_check)
+ const r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Key':'__TOKEN__'},body:JSON.stringify({cmd:'physical_'+action,mode:$('replayMode').value||defaultReplayMode(data),...(action==='check'&&capture.owned==='1'?{switch_teach:true}:{}),id:$('choose').value,ticket:key,return_to_start:true,confirmed:['start','switch'].includes(action)&&replaying&&!!key}),keepalive:action==='stop',priority:'high',signal:AbortSignal.timeout(action==='switch'?45000:action==='check'?checkTimeout:replayTimes.request)})
  if(r.status===403)throw Error('页面已过期，请刷新后再试。')
  if(!r.ok)throw Error('请求未确认，请检查设备状态。')
  const d=await r.json()
@@ -124,6 +125,12 @@ async function toggleReplay(e){
   if(!visible())return stopReplay()
   if(!result.ticket||result.reasons?.length)return idle('未执行 · '+(result.reasons?.join(' · ')||'设备条件未满足'))
   ticket=result.ticket
+  if(result.switch_teach){
+   $('live').textContent='正在退出遥操作，请等待双臂回零'
+   await motionRequest('switch')
+   if(!live())return
+   if(!visible())return stopReplay()
+  }
   $('live').textContent='正在准备真机复现，可随时停止。'
   const pulse=async action=>{
    if(!live())return
@@ -133,8 +140,8 @@ async function toggleReplay(e){
     if(!live())return
     if(!d.active){if(resumeKey)$('captureInfo').textContent='遥操作已退出 · 返回采集将回零并恢复跟随';return idle(d.note||'任务已结束')}
     $('live').textContent=d.note||'正在复现'
-    // Confirm the desktop worker immediately after the start reply.
-    if(action==='start'&&data?.profile==='desktop')return pulse('hold')
+    // Confirm the worker immediately after the start reply.
+    if(action==='start')return pulse('hold')
     lease=setTimeout(()=>pulse('hold'),replayTimes.heartbeat_interval)
    }catch(err){if(live())stopReplay(err.message+'，请检查设备是否已停止。')}
   }
@@ -148,9 +155,9 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)stopReplay(
 window.addEventListener('keydown',e=>{if(e.key==='Escape'&&replaying){e.preventDefault();stopReplay()}})
 async function reviewStatus(){
  try{
-  if(document.hidden||returning||replaying)return
+  if(document.hidden||replaying)return
   const r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Key':'__TOKEN__'},
-   body:JSON.stringify({cmd:'review_status'}),signal:AbortSignal.timeout(4000)})
+   body:JSON.stringify({cmd:'review_status',page:reviewPage}),signal:AbortSignal.timeout(4000)})
   if(!r.ok)return
   const state=await r.json()
   if(replaying||returning)return

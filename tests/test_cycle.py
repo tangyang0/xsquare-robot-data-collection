@@ -120,7 +120,7 @@ class Recording(unittest.TestCase):
             patch.object(leader, "current", return_value=self.s),
             patch.object(leader, "robot") as rpc,
         ):
-            rpc.return_value = dict(physical=False)
+            rpc.return_value = dict(physical=False, active=False)
             leader.command("status", "", "page")
             for cmd in ("takeover_capture", "takeover_replay", "release_reservation"):
                 with self.assertRaises(ValueError):
@@ -135,3 +135,42 @@ class Recording(unittest.TestCase):
             self.assertFalse(result["ticket"])
             self.assertTrue(result["reasons"])
             send.assert_not_called()
+
+    def test_handoff_is_explicit_and_task_bound(self):
+        self.fake_capture()
+        with (patch("xsquare_data.site_config.wheeled", return_value={"robot_ip":"127.0.0.1"}),
+              patch("pathlib.Path.read_text", return_value="offline"),
+              patch("ssl.create_default_context"), patch("urllib.request.build_opener")):
+            leader = importlib.import_module("xsquare_data.wheeled.leader")
+        self.addCleanup(sys.modules.pop, leader.__name__, None)
+        self.s.update(plan=1, idle=False)
+        def disable(cmd):
+            self.assertEqual(cmd, "disable")
+            self.s.update(active=False, idle=True, code=[0,1,0])
+        with (patch.object(leader, "current", return_value=self.s),
+              patch.object(leader, "send", side_effect=disable) as send,
+              patch.object(leader, "robot", return_value=dict(
+                  physical=False, active=False, capture_task="task", exporting=1)),
+              patch("json.load", return_value={"ticket":"abc"}),
+              patch.object(leader, "cycle", return_value={}) as cycle):
+            result = leader.physical(dict(cmd="physical_check",mode="end_pose"))
+            self.assertTrue(result["switch_teach"])
+            send.assert_not_called()
+            with self.assertRaises(ValueError):
+                leader.physical(dict(cmd="physical_switch", ticket="wrong", confirmed=True))
+            reply = leader.physical(dict(cmd="physical_switch", ticket="abc", confirmed=True))
+            send.assert_called_once_with("disable")
+            with self.assertRaises(ValueError):
+                leader.command("home", "", "page", resume="stale")
+            leader.command("home", "", "page", resume=reply["resume_key"])
+            self.assertFalse(cycle.call_args.kwargs["record"])
+            self.assertEqual(cycle.call_args.args[0], "task")
+            self.assertFalse(leader.resume_key)
+
+    def test_raw_setting_for_next_episode(self):
+        self.fake_capture()
+        with patch.object(recorder, "keep_raw_data", False):
+            self.assertTrue(recorder.request(dict(cmd="set_raw", enabled=True))["keep_raw_data"])
+            with patch.object(recorder, "db", Mock()), self.assertRaises(ValueError):
+                recorder.request(dict(cmd="set_raw", enabled=False))
+            self.assertTrue(recorder.keep_raw_data)

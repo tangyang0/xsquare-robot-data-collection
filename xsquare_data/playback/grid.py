@@ -103,3 +103,22 @@ def align_targets(grid, clocks, streams, aligned):
                 (1 - r) * x + r * y for x, y in zip(stream[i][1], stream[j][1], strict=True)
             )
     return tuple(tuple(row) for row in out)
+
+
+def check_adjacent(plan, limit):
+    """Same source step limit for each arm and jaw on both platforms."""
+    for i, (prev, row) in enumerate(zip(plan.points, plan.points[1:])):
+        for j, (a, b) in enumerate(zip(prev, row, strict=True)):
+            delta = abs(a - b)
+            if delta > limit:
+                axis = ("左" if j < 7 else "右") + ("夹爪" if j % 7 == 6 else f"臂 J{j%7+1}")
+                start, end = plan.offsets_ns[i:i+2]
+                raise ValueError(f"{axis} {start/1e9:.3f}–{end/1e9:.3f} 秒相邻目标变化 "
+                                 f"{delta:.4f} rad，超过相邻目标变化上限 {limit:g} rad，未下发")
+
+
+def frame_deadline(offsets, index, due, publish_ms):
+    """A sample expires at the next slot, even with a longer transport timeout."""
+    step = (offsets[index + 1] - offsets[index] if index + 1 < len(offsets)
+            else offsets[index] - offsets[index - 1])
+    return due + min(step, publish_ms * 1_000_000)

@@ -8,6 +8,7 @@ const script = html.slice(html.indexOf('const replayButton='),html.indexOf('func
 const defaultMode = vm.runInNewContext(script.slice(script.indexOf('function defaultReplayMode'),script.indexOf('async function motionRequest'))+';defaultReplayMode')
 assert.equal(defaultMode({profile:'desktop',end_pose:true}),'end_pose')
 assert.equal(defaultMode({profile:'desktop',end_pose:false}),'joint_pos')
+assert.equal(defaultMode({profile:'wheeled',end_pose:true}),'end_pose')
 assert.equal(defaultMode({profile:'wheeled'}),'joint_pos')
 assert.ok(!html.includes('末端位姿（实验）'))
 const tick = () => new Promise(resolve=>setImmediate(resolve))
@@ -15,7 +16,7 @@ async function scenario(mode){
  const nodes={},events={},calls=[]
  const listeners={addEventListener:(name,fn)=>events[name]=fn}
  const $=id=>nodes[id]??={...listeners,setAttribute(){}}
- $('replayMode').value=mode==='run'?'end_pose':'joint_pos'
+ $('replayMode').value=['run','wheel'].includes(mode)?'end_pose':'joint_pos'
  let reply
  const check=new Promise(resolve=>reply=resolve)
  const fetch=async(url,opt)=>{
@@ -26,20 +27,20 @@ async function scenario(mode){
   if(cmd==='physical_hold')assert.equal(JSON.parse(opt.body).ticket,'example')
   return {ok:true,json:()=>cmd==='physical_check'?check:{active:true}}
  }
- vm.runInNewContext(script,{$,window:listeners,document:{...listeners,hasFocus:()=>true},fetch,AbortSignal,setTimeout,clearTimeout,data:{profile:'desktop'},idx:0,jump(){}})
+ vm.runInNewContext(script,{$,window:listeners,document:{...listeners,hasFocus:()=>true},fetch,AbortSignal,setTimeout,clearTimeout,data:{profile:mode==='wheel'?'wheeled':'desktop'},idx:0,jump(){}})
  const click=()=>$('physical').onclick({isTrusted:true,detail:1})
  const down=click()
  assert.equal($('replayMode').disabled,true)
  assert.equal($('physical').textContent,'停止复现')
  if(mode==='cancel')await click()
- reply(mode==='blocked'?{reasons:['故障']}:{ticket:'example'})
+ reply(mode==='blocked'?{reasons:['故障']}:{ticket:'example',switch_teach:mode==='wheel'})
  await down
  await tick()
- if(mode==='run')await click()
+ if(['run','wheel'].includes(mode))await click()
  if(mode==='blur')events.blur()
  if(mode==='escape')events.keydown({key:'Escape',preventDefault(){}})
  assert.equal($('physical').textContent,'真机复现')
- assert.deepEqual(calls,['run','blur','escape'].includes(mode)?['physical_check','physical_start','physical_hold','physical_stop']:['physical_check'])
+ assert.deepEqual(calls,mode==='wheel'?['physical_check','physical_switch','physical_start','physical_hold','physical_stop']:['run','blur','escape'].includes(mode)?['physical_check','physical_start','physical_hold','physical_stop']:['physical_check'])
  assert.equal($('choose').disabled,false)
 }
-Promise.all(['cancel','blocked','run','blur','escape'].map(scenario)).catch(e=>{console.error(e);process.exitCode=1})
+Promise.all(['wheel','cancel','blocked','run','blur','escape'].map(scenario)).catch(e=>{console.error(e);process.exitCode=1})

@@ -4,7 +4,7 @@ const vm = require('node:vm')
 const html = require('node:fs').readFileSync(__dirname+'/../web/index.html','utf8')
 const panel = html.split('id="panel">')[1].split('</article>')[0]
 assert.deepEqual([...panel.matchAll(/<button [^>]*id="(\w+)"/g)].map(m=>m[1]),
-  ['startTask','toggle','record','save','discard','cancel'])
+  ['startTask','home','toggle','record','save','discard','cancel'])
 assert.doesNotMatch(html,/id="reset"/)
 
 const nodes = {}
@@ -72,6 +72,17 @@ async function check(){
     assert.equal(calls.at(-1).cmd,'end_task')
     assert.ok(!$('task').disabled && $('record').disabled)
   }
+  await status(task)
+  replies.push(task)
+  await $('home').click()
+  assert.equal(calls.at(-1).cmd,'home')
+  $('raw').checked=true
+  replies.push({...task,keep_raw_data:true})
+  await $('raw').onchange()
+  assert.equal(calls.at(-1).enabled,true)
+  await status(recording)
+  assert.ok($('raw').disabled && $('home').disabled)
+  assert.equal($('replay').onclick(),false)
   const drift={...task,issues:['头部偏移'],ref:true,batch:'old',count:2}
   await status(drift)
   replies.push(drift,task,recording)

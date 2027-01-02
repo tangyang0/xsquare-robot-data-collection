@@ -656,8 +656,8 @@ def reader():
 
 
 def motion_ready(ref, first):
-    if stopping.is_set() or capture_lock is not None or db or pending or not running:
-        raise ValueError("录制、导出或传感器状态不允许复现")
+    if stopping.is_set() or capture_lock is not None or db or not running:
+        raise ValueError("录制或传感器状态不允许复现")
     if first is not None and not stationary(joints, time.monotonic()):
         raise ValueError("未确认双臂、夹爪和机身静止")
     fixed(ref, posture, joints, recent, first, time.monotonic())
@@ -681,7 +681,7 @@ def recording_progress():
 
 def request(body):
     global running, last_seen, problem, reference, batch, result, reproduction
-    global capture_task
+    global capture_task, keep_raw_data
     if body["cmd"].startswith("take_"):
         raise ValueError("数采不提供控制权预约")
     if profile == "desktop" and body["cmd"] not in (
@@ -697,8 +697,8 @@ def request(body):
         raise ValueError("桌面采集模式不允许机器人控制操作")
     if body["cmd"] == "physical_check":
         with mutex:
-            if capture_lock is not None or db or pending or reproduction.active:
-                raise ValueError("录制、导出或复现中")
+            if capture_lock is not None or db or reproduction.active:
+                raise ValueError("录制或复现中")
             reproduction.ticket = ""
         request({"cmd": "status"})
         candidate = Session()
@@ -707,7 +707,7 @@ def request(body):
             end = time.monotonic() + LIMITS.wheeled.preflight_wait_ms / 1000
             while True:
                 with mutex:
-                    if capture_lock is not None or db or pending or reproduction.active:
+                    if capture_lock is not None or db or reproduction.active:
                         raise ValueError("设备忙")
                     if len(posture) == 3 and all(
                         joints[i] and time.monotonic() - joints[i][0][0] > LIMITS.wheeled.stationary_span_ms / 1000
@@ -720,9 +720,10 @@ def request(body):
             with mutex:
                 motion_ready(ref, first)
 
-        reply = candidate.check(root, body["id"], preflight)
+        reply = candidate.check(root, body["id"], preflight, mode=body.get("mode", "joint_pos"),
+                                home=body.get("return_to_start") is True)
         with mutex:
-            if capture_lock is not None or db or pending or reproduction.active or stopping.is_set():
+            if capture_lock is not None or db or reproduction.active or stopping.is_set():
                 raise ValueError("设备状态已变化")
             reproduction = candidate
         return reply
@@ -762,7 +763,11 @@ def request(body):
             raise ValueError("真机复现任务未结束")
         if cmd not in ("status", "retry"):
             reproduction.ticket = ""
-        if cmd == "start_task":
+        if cmd == "set_raw":
+            if db or type(body.get("enabled")) is not bool:
+                raise ValueError("请在录制结束后设置原始数据保留")
+            keep_raw_data = body["enabled"]
+        elif cmd == "start_task":
             task = body.get("task", "").strip()
             if not task or len(task) > 160:
                 raise ValueError("请填写采集任务名称")
@@ -814,6 +819,7 @@ def request(body):
         elif cmd != "status":
             raise ValueError("操作无效")
         return dict(
+            keep_raw_data=keep_raw_data,
             capture_task=capture_task,
             prepared=preparing if cmd == "prepare" else "",
             stationary=stationary(joints, time.monotonic()),
@@ -854,16 +860,17 @@ class API(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        if self.path != "/api" or not secrets.compare_digest(
+        if self.path not in ("/api", "/dataset-api") or not secrets.compare_digest(
             self.headers.get("Authorization", ""), key
         ):
             return self.send_error(403)
         try:
-            reply = request(
-                json.loads(
-                    self.rfile.read(min(2048, int(self.headers["Content-Length"])))
-                )
-            )
+            dataset = self.path == "/dataset-api"
+            n = int(self.headers["Content-Length"])
+            if not 0 < n <= (2**21 if dataset else 2048):
+                return self.send_error(413)
+            body = json.loads(self.rfile.read(n))
+            reply = self.server.datasets.handle(body) if dataset else request(body)
         except Exception as e:
             reply = {"error": str(e)}
         data = json.dumps(reply).encode()
@@ -897,6 +904,8 @@ def main():
                 super().finish_request(tls, addr)
 
     with Server((site["robot_ip"], 18126), API) as server:
+        from xsquare_data.tools.dataset_jobs import DatasetJobs
+        server.datasets = DatasetJobs(root, profile="wheeled")
         restore()
         resume()
 

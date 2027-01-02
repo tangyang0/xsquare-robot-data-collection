@@ -38,6 +38,16 @@ class PoseTests(unittest.TestCase):
             state="saved", profile="desktop", files=files, time_origin_ns=300,
             alignment=dict(hz=30, frames=2))))
 
+    def test_wheeled_uses_same_pose_mapping(self):
+        path = self.folder / "episode.json"
+        data = json.loads(path.read_text())
+        expected = attach_poses(self.folder, self.plan)
+        data["profile"] = "wheeled"
+        path.write_text(json.dumps(data))
+        self.assertEqual(attach_poses(self.folder, self.plan, "wheeled"), expected)
+        with self.assertRaises(ValueError):
+            attach_poses(self.folder, self.plan)
+
     def test_data_and_mode(self):
         plan = attach_poses(self.folder, self.plan)
         self.assertEqual(plan.offsets_ns, self.plan.offsets_ns)

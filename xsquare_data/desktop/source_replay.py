@@ -6,6 +6,7 @@ import subprocess
 import time
 
 from xsquare_data.paths import ROS
+from xsquare_data.playback.grid import frame_deadline
 from xsquare_data.playback.replay_limits import LIMITS
 from xsquare_data.playback.motion_replay import (
     DT,
@@ -43,10 +44,7 @@ def device_model(container):
 
 
 def parameters(plan, model):
-    """Check requested setpoints against the installed model, never retime them.
-
-    Divided differences describe the requested positions, not measured motor
-    speed. Prefer a sustained violation over a noisy one-frame diagnostic.
+    """Validate model metadata and position bounds without differentiating samples.
     """
     import numpy as np
 
@@ -92,28 +90,13 @@ def parameters(plan, model):
 
 
 def validate_source(plan, model):
-    import numpy as np
+    from xsquare_data.playback.grid import check_adjacent, ticks
 
-    speeds, accelerations = parameters(plan, model)
-    t = np.asarray(plan.offsets_ns, dtype=np.int64)
-    q = np.asarray(plan.points)
-    names = [
-        side + ("夹爪" if k == 6 else f"臂 J{k + 1}")
-        for side in ("左", "右")
-        for k in range(7)
-    ]
+    parameters(plan, model)
     if plan.report.get("hz") == 30:
-        from xsquare_data.playback.grid import ticks
+        require(tuple(ticks(0, plan.offsets_ns[-1])) == plan.offsets_ns, "30 Hz 帧时间异常")
+    check_adjacent(plan, LIMITS.trajectory.adjacent_target_rad)
 
-        require(tuple(ticks(0, int(t[-1]))) == plan.offsets_ns, "30 Hz 帧时间异常")
-    jumps = np.abs(np.diff(q, axis=0))
-    adjacent_limit = LIMITS.trajectory.adjacent_target_rad
-    if jumps.max() > adjacent_limit:
-        i, j = np.unravel_index(jumps.argmax(), jumps.shape)
-        raise ValueError(
-            f"{names[j]} {t[i]/1e9:.3f}–{t[i+1]/1e9:.3f} 秒相邻目标变化 "
-            f"{jumps[i,j]:.4f} rad，超过相邻目标变化上限 {adjacent_limit:g} rad，未下发"
-        )
 
 class NextTargetPending(ValueError):
     """Last command is confirmed, but the next one is not safe to send."""
@@ -226,7 +209,7 @@ def play(plan, io, *, clock=time.monotonic_ns, sleep=time.sleep):
             offsets[k + 1] - offset if k + 1 < len(offsets) else offset - offsets[k - 1]
         )
         # A grid sample owns just its own slot. Never queue a missed frame.
-        expires = due + (min(step, budget_ns) if grid else budget_ns)
+        expires = frame_deadline(offsets, k, due, LIMITS.timeouts_ms.publish) if grid else due + budget_ns
         require(clock() < expires, f"第 {k + 1} 个目标已过期，停止复现")
         while True:
             measured = io.read()

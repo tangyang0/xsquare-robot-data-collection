@@ -24,8 +24,9 @@ class Session:
         self.deadline = 0
         self.note = ""
         self.thread = None
+        self.home = False
 
-    def check(self, root, ident, ready):
+    def check(self, root, ident, ready, *, mode="joint_pos", home=False):
         require(not self.active, "已有复现任务")
         self.ticket = ""
         require(re.fullmatch(ID, ident), "记录编号无效")
@@ -36,6 +37,11 @@ class Session:
         require(profile.is_file(), "缺少机器人配置 config/wheeled.json，禁止真机复现")
         hw = json.loads(profile.read_text())
         plan = plan_episode(folder, hw)
+        require(mode in ("end_pose", "joint_pos"), "未知复现模式")
+        if mode == "end_pose":
+            from .poses import attach_poses
+            plan = attach_poses(folder, plan, "wheeled")
+        self.home = home
         reasons = list(plan.blocked)
         if plan.offsets_ns:
             from xsquare_data.wheeled.grid import validate_grid
@@ -52,7 +58,7 @@ class Session:
                 if m.get("files", {}).get(key, {}).get("csv") != f"follower/{key}.csv":
                     reasons.append(key + " 从臂数据映射不符")
         self.ref = {int(k): v for k, v in m["reference"].items()}
-        self.first = plan.points[0]
+        self.first = () if home else plan.points[0]
         try:
             ready(self.ref, self.first)
         except ValueError as e:
@@ -130,6 +136,7 @@ class Session:
                     sys.executable,
                     "-m", WORKER,
                     str(self.folder),
+                    *(["--home"] if self.home else []),
                 ],
                 cwd=ROOT,
                 stdin=subprocess.PIPE,
@@ -137,6 +144,8 @@ class Session:
                 text=True,
             )
             payload = dict(points=self.plan.points,offsets_ns=self.plan.offsets_ns) if self.plan.offsets_ns else self.plan.points
+            if self.plan.poses:
+                payload["poses"] = self.plan.poses
             child.stdin.write(json.dumps(payload) + "\n")
             child.stdin.flush()
             while child.poll() is None:
@@ -182,7 +191,7 @@ def fixed(ref, posture, joints, recent, first, now):
         and max(abs(x - y) for x, y in zip(posture[3], ref[3])) <= math.radians(wheel.head_deg),
         "升降或头部与示教位置不符",
     )
-    if first is not None:
+    if first:
         issues = []
         for i, j, label in ((6, 0, "左臂"), (14, 7, "右臂")):
             q = joints[i]

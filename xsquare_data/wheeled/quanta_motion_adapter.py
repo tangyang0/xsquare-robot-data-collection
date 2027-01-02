@@ -9,7 +9,8 @@ from .grid import run_grid
 
 
 class ControllerAdapter:
-    def __init__(self, control, token, job, interlock):
+    def __init__(self, control, token, job, interlock, *, pose=False):
+        self.mode = 0 if pose else 1
         self.control = control
         self.hardware = control.hardware
         self.token = token
@@ -35,7 +36,7 @@ class ControllerAdapter:
 
     def ready(self):
         self.check()
-        self.control.require_arm_ready(1, SIDES)
+        self.control.require_arm_ready(self.mode, SIDES)
         for side in SIDES:
             self.control.require_motion_controller(
                 (side + "_gripper_controller",), side
@@ -49,7 +50,7 @@ class ControllerAdapter:
 
     def read(self):
         self.check()
-        self.control.require_mode(1)
+        self.control.require_mode(self.mode)
         feedback = []
         for side in SIDES:
             feedback.extend(self.control.joints(side))
@@ -60,12 +61,20 @@ class ControllerAdapter:
             )
         return tuple(feedback)
 
-    def write(self, q):
+    def write(self, q, poses=None):
         deadline = time.monotonic() + LIMITS.wheeled.write_ms / 1000
         for i, side in enumerate(SIDES):
             v = q[i * 7 : i * 7 + 7]
+            if poses is not None:
+                pose = poses[i]
+                arm = ("ArmController/SetEndPose", {
+                    "position": dict(zip("xyz", pose[:3], strict=True)),
+                    "orientation": dict(zip("xyzw", pose[3:], strict=True)),
+                })
+            else:
+                arm = ("ArmController/SetJointPositions", {"positions": list(v[:6])})
             for service, body in (
-                ("ArmController/SetJointPositions", {"positions": list(v[:6])}),
+                arm,
                 ("GripperController/SetPosition", {"position": v[6]}),
             ):
                 self.check()
@@ -91,6 +100,6 @@ def submit(control, token, plan, interlock):
 
     def worker(job):
         runner = run_grid if plan.offsets_ns else run
-        runner(plan, ControllerAdapter(control, token, job, interlock))
+        runner(plan, ControllerAdapter(control, token, job, interlock, pose=bool(plan.poses)))
 
     return control.start_job("quanta-feedback-replay", worker)

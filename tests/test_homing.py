@@ -6,7 +6,7 @@ from xsquare_data.wheeled import cycle
 
 
 class Test(unittest.TestCase):
-    def run_case(self, initial=True, fault=""):
+    def run_case(self, initial=True, fault="", *, record=True):
         s = dict(
             available=True,
             powerOK=True,
@@ -66,6 +66,7 @@ class Test(unittest.TestCase):
                 send,
                 lambda _: None,
                 lambda: fault != "offline",
+                record=record,
             )
 
     def test_restart(self):
@@ -82,6 +83,10 @@ class Test(unittest.TestCase):
                 "record",
             ],
         )
+
+    def test_home_without_recording(self):
+        self.run_case(record=False)
+        self.assertEqual(self.ops, ["prepare", "disable", "masterHome", "enable", "gravity", "status"])
 
     def test_idle(self):
         self.assertTrue(self.run_case(False)["active"])
